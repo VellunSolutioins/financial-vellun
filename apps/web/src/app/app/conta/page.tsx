@@ -13,6 +13,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { useToast } from '@/components/ui/toast';
 import { useConfirm } from '@/components/ui/confirm';
 import { WhatsappCard } from '@/components/whatsapp/whatsapp-card';
+import { SubscriptionSummaryCard } from '@/components/billing/subscription-summary-card';
 import {
   getProfile,
   logoutAll,
@@ -311,6 +312,9 @@ export default function MinhaContaPage() {
           Atualize suas informações pessoais e de contato.
         </p>
       </div>
+
+      {/* Assinatura mora aqui (saiu do menu lateral). */}
+      <SubscriptionSummaryCard />
 
       <Card>
         <CardHeader>

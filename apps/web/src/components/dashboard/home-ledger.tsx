@@ -8,7 +8,10 @@ import { cn } from '@/lib/utils';
  * valores com centavos menores. Tudo sai dos tokens, então vale nos dois temas.
  */
 
-/** `nº 01 — assunto` e o título da seção, com a parte em destaque em itálico. */
+/**
+ * Título da seção, com a parte em destaque em itálico. Com `number` e
+ * `eyebrow`, ganha o rótulo `nº 01 — assunto` em cima; sem eles, fica só o título.
+ */
 export function SectionHeading({
   id,
   number,
@@ -18,8 +21,8 @@ export function SectionHeading({
   aside,
 }: {
   id: string;
-  number: number;
-  eyebrow: string;
+  number?: number;
+  eyebrow?: string;
   title: string;
   emphasis: string;
   aside?: React.ReactNode;
@@ -27,10 +30,15 @@ export function SectionHeading({
   return (
     <div className="flex items-end justify-between gap-3">
       <div className="min-w-0">
-        <p className="font-mono text-xs lowercase tracking-wide text-muted-foreground">
-          <span className="text-primary">nº {String(number).padStart(2, '0')}</span> — {eyebrow}
-        </p>
-        <h2 id={id} className="mt-1 text-lg font-medium tracking-tight sm:text-xl">
+        {number !== undefined && eyebrow && (
+          <p className="font-mono text-xs lowercase tracking-wide text-muted-foreground">
+            <span className="text-primary">nº {String(number).padStart(2, '0')}</span> — {eyebrow}
+          </p>
+        )}
+        <h2
+          id={id}
+          className={cn('text-lg font-medium tracking-tight sm:text-xl', eyebrow && 'mt-1')}
+        >
           {title} <em className="text-emphasis">{emphasis}</em>
         </h2>
       </div>
@@ -141,7 +149,7 @@ export function PageHeading({
   );
 }
 
-/** Linha de extrato: rótulo, pontilhado e valor. */
+/** Linha de resumo: rótulo à esquerda e valor à direita (sem pontilhado, como no Início). */
 export function LedgerRow({
   label,
   children,
@@ -154,10 +162,7 @@ export function LedgerRow({
   return (
     <div className={cn('flex items-baseline gap-2', className)}>
       <span className="shrink-0 text-sm text-muted-foreground">{label}</span>
-      <span
-        className="min-w-4 flex-1 translate-y-[-3px] border-b border-dotted border-muted-foreground/40"
-        aria-hidden
-      />
+      <span className="min-w-4 flex-1" aria-hidden />
       <span className="shrink-0">{children}</span>
     </div>
   );

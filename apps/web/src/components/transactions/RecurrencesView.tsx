@@ -97,21 +97,11 @@ export function RecurrencesView() {
 
       <FixedSummary version={version} />
 
-      <section aria-labelledby="fixos-lista" className="space-y-3 border-t border-border pt-6">
-        <SectionHeading
-          id="fixos-lista"
-          number={2}
-          eyebrow="recorrências"
-          title="Suas"
-          emphasis="recorrências"
-          aside={
-            data.length > 0 ? (
-              <span className="shrink-0 font-mono text-xs lowercase text-muted-foreground">
-                {data.length} {data.length === 1 ? 'cadastrada' : 'cadastradas'}
-              </span>
-            ) : undefined
-          }
-        />
+      <section
+        aria-labelledby="fixos-lista"
+        className="space-y-3 rounded-3xl border border-border bg-card p-5 shadow-sm sm:p-6"
+      >
+        <SectionHeading id="fixos-lista" title="Suas" emphasis="recorrências" />
         {error ? (
           <div role="alert" className="py-6 text-sm text-destructive">
             {error}
@@ -123,7 +113,7 @@ export function RecurrencesView() {
             Nenhuma recorrência cadastrada ainda.
           </div>
         ) : (
-          <ul className="divide-y divide-border">
+          <ul>
             {pageItems.map((r) => (
               <RecurrenceRow key={r.seriesId} recurrence={r} onOpen={() => setEditing(r)} />
             ))}
@@ -195,7 +185,7 @@ function RecurrenceRow({ recurrence: r, onOpen }: { recurrence: Recurrence; onOp
         type="button"
         onClick={onOpen}
         className={cn(
-          'flex w-full items-center gap-3 py-3 text-left transition-colors hover:bg-muted/40',
+          '-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-muted/40',
           !r.isActive && 'opacity-60',
         )}
       >

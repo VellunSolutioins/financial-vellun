@@ -150,7 +150,8 @@ html[data-theme='dark'] {
 }
 
 /* Troca de tema sem transição piscando em cada elemento. */
-html[data-theme-switching] * {
+/* (O interruptor dia/noite fica de fora: a animação da troca é dele.) */
+html[data-theme-switching] *:not([data-theme-switch], [data-theme-switch] *) {
   transition: none !important;
 }
 

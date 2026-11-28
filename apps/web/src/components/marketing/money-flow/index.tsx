@@ -94,7 +94,25 @@ export function MoneyFlow() {
     };
     const size = () => {
       const r = canvasEl.getBoundingClientRect();
-      if (stage && r.width && r.height) stage.resize(r.width, r.height);
+      if (!stage || !r.width || !r.height) return;
+      // Celular: a cena vai para baixo do texto mais alto das etapas (todos
+      // ocupam o mesmo lugar, só um aparece por vez).
+      let inset = 0;
+      if (window.innerWidth < 1024) {
+        for (const el of story.text) {
+          if (el) inset = Math.max(inset, el.getBoundingClientRect().bottom - r.top);
+        }
+        inset += 16;
+      }
+      stage.resize(r.width, r.height, inset);
+      // Celular: o que a cena tiver atrás do texto some num degradê, para a
+      // leitura nunca disputar com os canos.
+      const mask =
+        inset > 0
+          ? `linear-gradient(to bottom, transparent ${Math.max(0, inset - 24)}px, black ${inset + 28}px)`
+          : '';
+      canvasEl.style.maskImage = mask;
+      canvasEl.style.webkitMaskImage = mask;
     };
 
     void Promise.all([

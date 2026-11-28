@@ -1,9 +1,10 @@
 'use client';
+import { cn } from '@/lib/utils';
 import { categoryColor, type CategorySlice } from '@/components/dashboard/category-color';
 
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
-/** Quantas categorias aparecem antes de o resto virar "Outras". */
+/** Quantas categorias aparecem antes de o resto virar uma linha só (padrão). */
 const VISIBLE = 5;
 
 interface Row {
@@ -23,18 +24,28 @@ export function TopCategories({
   slices,
   label = 'Gastos do mês por categoria',
   emptyText = 'Sem gastos neste mês.',
+  visible = VISIBLE,
+  othersLabel,
+  plain = false,
 }: {
   slices: CategorySlice[];
   label?: string;
   emptyText?: string;
+  /** Quantas categorias aparecem uma a uma. */
+  visible?: number;
+  /** Nome da linha que soma o resto; sem ele, "Mais N categorias". */
+  othersLabel?: string;
+  /** Versão enxuta: só nome, valor e barra (sem bolinha de cor nem pontilhado). */
+  plain?: boolean;
 }) {
   const items = slices.filter((s) => s.total > 0).sort((a, b) => b.total - a.total);
   if (items.length === 0) {
     return <p className="py-6 text-center text-sm text-muted-foreground">{emptyText}</p>;
   }
 
-  // Com uma categoria a mais que o limite, mostra todas: "Outras" com uma só não ajuda.
-  const head = items.length <= VISIBLE + 1 ? items : items.slice(0, VISIBLE);
+  // Sem nome fixo, com uma categoria a mais que o limite, mostra todas: "Mais 1
+  // categoria" não ajuda. Com nome fixo ("Outras categorias"), o limite vale sempre.
+  const head = !othersLabel && items.length <= visible + 1 ? items : items.slice(0, visible);
   const rest = items.slice(head.length);
   const rows: Row[] = head.map((s) => ({
     key: s.categoryId ?? 'none',
@@ -45,7 +56,7 @@ export function TopCategories({
   if (rest.length > 0) {
     rows.push({
       key: 'others',
-      name: `Mais ${rest.length} categorias`,
+      name: othersLabel ?? `Mais ${rest.length} categorias`,
       total: rest.reduce((sum, s) => sum + s.total, 0),
       color: 'hsl(var(--muted-foreground))',
     });
@@ -58,20 +69,28 @@ export function TopCategories({
         <li key={row.key}>
           {/* Linha de extrato: nome, pontilhado e valor. */}
           <div className="flex items-baseline gap-2 text-sm">
-            <span
-              className="h-2 w-2 shrink-0 translate-y-[-1px] rounded-full"
-              style={{ backgroundColor: row.color }}
-              aria-hidden
-            />
+            {!plain && (
+              <span
+                className="h-2 w-2 shrink-0 translate-y-[-1px] rounded-full"
+                style={{ backgroundColor: row.color }}
+                aria-hidden
+              />
+            )}
             <span className="min-w-0 truncate">{row.name}</span>
             <span
-              className="min-w-4 flex-1 translate-y-[-3px] border-b border-dotted border-muted-foreground/40"
+              className={cn(
+                'min-w-4 flex-1',
+                !plain && 'translate-y-[-3px] border-b border-dotted border-muted-foreground/40',
+              )}
               aria-hidden
             />
             <span className="shrink-0 font-medium tabular-nums">{currency.format(row.total)}</span>
           </div>
           {/* A barra repete o valor: fica fora da leitura assistiva. */}
-          <div className="ml-4 mt-1.5 h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+          <div
+            className={cn('mt-1.5 h-1 overflow-hidden rounded-full bg-muted', !plain && 'ml-4')}
+            aria-hidden
+          >
             <div
               className="h-full rounded-full"
               style={{ width: `${(row.total / max) * 100}%`, backgroundColor: row.color }}

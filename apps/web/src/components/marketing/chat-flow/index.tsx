@@ -32,6 +32,38 @@ const CHAPTERS: StoryChapter[] = [
   { step: 'em tempo real', lead: 'Controle em tempo real do seu dinheiro, feito por você!' },
 ];
 
+/**
+ * Celular: em cada etapa, primeiro só o texto e depois só o celular, com a
+ * conversa daquela etapa tocando enquanto ele está na tela. As trocas são em
+ * fade cruzado curto (o texto some enquanto o celular aparece, e o celular
+ * some antes do texto da etapa seguinte entrar). A cena recebe um `p`
+ * remapeado: a etapa dela começa quando o celular já está inteiro.
+ */
+const smooth = (x: number) => {
+  const t = Math.min(1, Math.max(0, x));
+  return t * t * (3 - 2 * t);
+};
+const SCENE_FROM = 0.38;
+const SCENE_TO = 0.9;
+function alternate(p: number) {
+  const last = CHAPTER_SPANS.length - 1;
+  let i = 0;
+  while (i < last && p >= CHAPTER_SPANS[i + 1][0]) i++;
+  const [a, bRaw] = CHAPTER_SPANS[i];
+  const b = Math.min(1, bRaw);
+  const local = (p - a) / (b - a);
+  const textIn = i === 0 ? 1 : smooth(local / 0.08);
+  // Na última etapa o celular não tem mais o que mostrar: fica só o texto, e
+  // o scroll segue direto para a próxima seção.
+  const textOut = i === last ? 1 : 1 - smooth((local - 0.2) / 0.12);
+  const sceneIn = i === last ? 0 : smooth((local - 0.26) / 0.12);
+  const sceneOut = 1 - smooth((local - SCENE_TO) / 0.1);
+  const text = CHAPTER_SPANS.map((_, k) => (k === i ? textIn * textOut : 0));
+  const sceneP =
+    a + (b - a) * Math.min(1, Math.max(0, (local - SCENE_FROM) / (SCENE_TO - SCENE_FROM)));
+  return { text, scene: sceneIn * sceneOut, sceneP };
+}
+
 /** Inércia do scroll: as mensagens chegam, não "pulam". */
 const SPRING = 6; // 1/s
 
@@ -57,18 +89,36 @@ export function ChatFlow() {
 
     const readScroll = () => {
       const r = section.getBoundingClientRect();
-      const travel = r.height - window.innerHeight;
-      target = travel > 0 ? Math.min(1, Math.max(0, -r.top / travel)) : 0;
+      // O ritmo é sempre o da trilha de 600vh (5 telas de scroll). No celular
+      // a seção é mais curta (560vh): ela acaba logo depois de o texto da
+      // última etapa aparecer, e o scroll segue para a próxima seção.
+      const pace = window.innerHeight * 5;
+      target = pace > 0 ? Math.min(1, Math.max(0, -r.top / pace)) : 0;
     };
-    const paint = () => paintStory(story, p, chapterOpacity(p), CHAPTER_SPANS);
+    // No celular, texto e celular se alternam (ver `alternate`); no desktop,
+    // o texto fica ao lado da cena o tempo todo.
+    const mobile = () => window.innerWidth < 1024;
+    const paint = () => {
+      if (mobile()) {
+        const a = alternate(p);
+        paintStory(story, p, a.text, CHAPTER_SPANS);
+        canvasEl.style.opacity = String(a.scene);
+        canvasEl.style.transition = 'none';
+        return a.sceneP;
+      }
+      paintStory(story, p, chapterOpacity(p), CHAPTER_SPANS);
+      canvasEl.style.opacity = '';
+      canvasEl.style.transition = '';
+      return p;
+    };
     const tick = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       readScroll();
       p = reduced ? target : p + (target - p) * (1 - Math.exp(-dt * SPRING));
       if (!reduced) time += dt;
-      paint();
-      stage?.render(p, time);
+      const sceneP = paint();
+      stage?.render(sceneP, time);
       frame = requestAnimationFrame(tick);
     };
     const start = () => {
@@ -102,7 +152,7 @@ export function ChatFlow() {
       size();
       readScroll();
       p = target;
-      stage.render(p, time);
+      stage.render(paint(), time);
     });
 
     const observer = new IntersectionObserver(([entry]) =>
@@ -129,8 +179,9 @@ export function ChatFlow() {
       id="como-funciona"
       ref={sectionRef}
       aria-labelledby="como-funciona-titulo"
-      // Trilha do scroll: seis telas para as quatro etapas da conversa.
-      className="relative h-[600vh] bg-surface"
+      // Trilha do scroll: seis telas para as quatro etapas da conversa (no
+      // celular, um pouco menos: a última etapa é só texto).
+      className="relative h-[560vh] bg-surface lg:h-[600vh]"
     >
       <div className="sticky top-16 h-[calc(100svh-4rem)] overflow-hidden">
         <StoryGlows refs={story} />
@@ -149,6 +200,7 @@ export function ChatFlow() {
             number="01"
             label="como funciona"
             side="right"
+            mobile="center"
           />
         </div>
       </div>

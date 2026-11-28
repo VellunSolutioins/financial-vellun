@@ -1,13 +1,7 @@
 'use client';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import {
-  ArrowDownRight,
-  ArrowLeftRight,
-  ArrowUpRight,
-  CalendarClock,
-  ChevronDown,
-} from 'lucide-react';
+import { ArrowLeftRight, CalendarClock, ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -204,39 +198,6 @@ function formatDueDate(iso: string) {
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 }
 
-function pctChange(current: number, previous: number): number | null {
-  if (previous <= 0) return null;
-  return ((current - previous) / previous) * 100;
-}
-
-/** Variação de um indicador vs. o mês anterior — verde/vermelho conforme o sentido desejado. */
-function TrendBadge({
-  value,
-  invert = false,
-  versus,
-}: {
-  value: number | null;
-  invert?: boolean;
-  /** Nome do mês comparado ("outubro"). */
-  versus: string;
-}) {
-  if (value === null)
-    return <span className="text-xs text-muted-foreground">sem dado anterior</span>;
-  const isPositive = invert ? value <= 0 : value >= 0;
-  const Icon = value >= 0 ? ArrowUpRight : ArrowDownRight;
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-0.5 text-xs font-medium',
-        isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400',
-      )}
-    >
-      <Icon className="h-3 w-3" />
-      {Math.abs(value).toFixed(0)}% vs. {versus}
-    </span>
-  );
-}
-
 export default function DashboardPage() {
   return (
     <Suspense>
@@ -340,25 +301,11 @@ function DashboardContent() {
   const isFutureMonth = !!monthOptions.current && selectedMonth > monthOptions.current;
   const isCurrentMonth = !!monthOptions.current && selectedMonth === monthOptions.current;
 
-  const { incomeChange, expenseChange } = useMemo(() => {
-    if (!data) return { incomeChange: null, expenseChange: null };
-    const idx = data.monthlyComparison.findIndex((m) => m.month === selectedMonth);
-    const current = data.monthlyComparison[idx];
-    const previous = idx > 0 ? data.monthlyComparison[idx - 1] : null;
-    if (!current || !previous) return { incomeChange: null, expenseChange: null };
-    return {
-      incomeChange: pctChange(current.income, previous.income),
-      expenseChange: pctChange(current.expense, previous.expense),
-    };
-  }, [data, selectedMonth]);
-
   if (loading && !data) return <div className="text-muted-foreground">Carregando...</div>;
   if (!data) return <div className="text-destructive">Erro ao carregar o início.</div>;
 
   const firstName = user?.name?.trim().split(/\s+/)[0];
-  const previousMonth = selectedMonth ? monthName(addMonths(selectedMonth, -1)) : '';
   const period = isCurrentMonth ? 'neste mês' : `em ${monthName(selectedMonth)}`;
-  const savingsRate = data.result.percentOfIncome ?? 0;
   const hasIncome = data.income.received > 0;
   const horizonLabel = formatDueDate(data.commitments.horizon);
 
@@ -368,8 +315,40 @@ function DashboardContent() {
   const heroLabel = cardOnly ? 'Você deve no cartão' : 'Você tem hoje nas contas';
   const heroValue = cardOnly ? (data.cards?.totalDebt ?? 0) : (data.cashBalance ?? 0);
 
-  // Uma frase que diz o que o mês significa, em vez de deixar a conta para quem lê.
-  const kept = Math.round(savingsRate);
+  // O mês em três partes do que entrou: o que já saiu (vermelho), o que ainda
+  // vai sair (laranja: contas e gastos previstos no mês que não foram pagos)
+  // e o que está livre de verdade (verde). "Já saiu" e "a pagar" não se
+  // sobrepõem: o previsto é justamente o que ainda não é realizado.
+  const monthIn = isFutureMonth ? data.income.pending : data.income.received;
+  const monthOut = isFutureMonth ? 0 : data.spending.realized;
+  // No mês corrente, o laranja também leva as próximas contas comuns em aberto
+  // de fora do mês (as vencidas de antes e as do mês seguinte, uma por série,
+  // como na lista "Próximas contas"). As de dentro do mês já estão no previsto,
+  // e a fatura do cartão fica de fora: as compras dela já contam em "já saiu".
+  const range = monthRange(selectedMonth);
+  const nextDue = isCurrentMonth
+    ? data.upcomingBills
+        .filter((b) => {
+          if (b.kind !== 'transaction') return false;
+          const day = b.transactionDate.slice(0, 10);
+          return day < range.start || day > range.end;
+        })
+        .reduce((sum, b) => sum + b.remaining, 0)
+    : 0;
+  const monthDue = data.spending.forecast + nextDue;
+  const monthFree = monthIn - monthOut - monthDue;
+  // A barra tem como base o que entrou; se os gastos passam disso, a base vira
+  // o total de gastos e o verde some.
+  const barBase = Math.max(monthIn, monthOut + monthDue);
+  const share = (v: number) => (barBase > 0 ? (v / barBase) * 100 : 0);
+  const outShare = share(monthOut);
+  const dueShare = share(monthDue);
+  const freeShare = Math.max(0, share(monthFree));
+
+  // Uma frase que diz o que o mês significa, na mesma conta da barra: o que
+  // está livre depois do que já saiu e do que ainda vai sair.
+  const freeRate = monthIn > 0 ? (monthFree / monthIn) * 100 : 0;
+  const counted = monthDue > 0 ? ' e o que falta pagar' : '';
   let heroSentence: React.ReactNode;
   if (isFutureMonth) {
     heroSentence = (
@@ -381,42 +360,30 @@ function DashboardContent() {
     );
   } else if (!hasIncome) {
     heroSentence = <>Ainda não entrou dinheiro {period}.</>;
-  } else if (data.result.value < 0) {
+  } else if (monthFree < 0) {
     heroSentence = (
       <>
-        Você gastou{' '}
+        Considerando as contas pagas{counted}, esse mês faltará{' '}
         <em className="text-emphasis text-rose-600 dark:text-rose-400">
-          {formatCurrency(Math.abs(data.result.value))} a mais
-        </em>{' '}
-        do que entrou {period}.
+          {formatCurrency(Math.abs(monthFree))}
+        </em>
+        .
       </>
     );
   } else {
     const verdict =
-      savingsRate >= 20 ? 'ótimo resultado' : savingsRate >= 10 ? 'isso é bom' : 'dá para melhorar';
+      freeRate >= 20 ? 'ótimo resultado' : freeRate >= 10 ? 'isso é bom' : 'dá para melhorar';
     heroSentence = (
       <>
         De cada R$ 100 que entraram {period},{' '}
-        <em className="text-emphasis">R$ {kept} ficaram com você</em> — {verdict}.
+        <em className="text-emphasis">R$ {Math.round(freeRate)} estão livres</em>
+        {monthDue > 0 ? ' depois das contas a pagar' : ''} — {verdict}.
       </>
     );
   }
 
-  // Proporção do mês: quanto do que entrou saiu e quanto ficou.
-  const monthIn = isFutureMonth ? data.income.pending : data.income.received;
-  const monthOut = isFutureMonth ? data.spending.forecast : data.spending.realized;
-  const outShare = monthIn > 0 ? Math.min(100, (monthOut / monthIn) * 100) : monthOut > 0 ? 100 : 0;
-  const keptShare = monthIn > 0 ? Math.max(0, 100 - outShare) : 0;
-
   const bills = data.upcomingBills;
-  const overdueCount = bills.filter((b) => b.isOverdue).length;
   const visibleBills = showAllBills ? bills : bills.slice(0, BILLS_PREVIEW);
-  const billsSummary = [
-    overdueCount > 0 && `${overdueCount} ${overdueCount === 1 ? 'vencida' : 'vencidas'}`,
-    bills.length - overdueCount > 0 && `${bills.length - overdueCount} a vencer`,
-  ]
-    .filter(Boolean)
-    .join(' · ');
 
   // Gasto fixo é sempre previsão, mas para quem lê é conta: entra em "contas".
   const overdueBills = data.commitments.overdueBills + data.commitments.overdueForecast;
@@ -462,55 +429,59 @@ function DashboardContent() {
         </div>
       </div>
 
-      {/* O número principal: o único card da tela, com o brilho e o "Z" da marca */}
+      {/* O número principal: o saldo de hoje, num card com brilho suave */}
       <section
         aria-label="Saldo"
         className="bg-glow-page relative overflow-hidden rounded-3xl border border-border p-6 shadow-sm sm:p-8"
       >
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -bottom-10 -right-6 h-44 w-48 bg-primary opacity-[0.07] [mask:url(/marca/zeloo-simbolo.svg)_center/contain_no-repeat] sm:h-60 sm:w-64"
-        />
         <p className="relative font-mono text-xs lowercase tracking-wide text-muted-foreground">
           <span className="text-primary">hoje</span> ·{' '}
           {cardOnly ? 'dívida no cartão' : 'nas contas'}
         </p>
-        <Amount
-          value={heroValue}
-          animate
-          className="relative mt-2 text-5xl font-bold tracking-tight sm:text-6xl"
-        />
-        {!cardOnly && data.investmentsBalance > 0 && (
-          <p className="relative mt-1 font-mono text-xs text-muted-foreground">
-            + {formatCurrency(data.investmentsBalance)} investidos
-          </p>
-        )}
-        <p className="relative mt-4 max-w-xl text-[15px] leading-relaxed text-muted-foreground sm:text-base">
-          {heroSentence}
-        </p>
+        {/* Saldo e, ao lado, o que está investido (quebra para baixo no celular). */}
+        <div className="relative mt-2 flex flex-wrap items-baseline gap-x-6 gap-y-1">
+          <Amount
+            value={heroValue}
+            animate
+            className="text-5xl font-bold tracking-tight sm:text-6xl"
+          />
+          {!cardOnly && data.investmentsBalance > 0 && (
+            <p className="font-mono text-xs text-muted-foreground">
+              + {formatCurrency(data.investmentsBalance)} investidos
+            </p>
+          )}
+        </div>
       </section>
 
-      {/* O mês em uma barra: quanto do que entrou saiu e quanto ficou */}
-      <section aria-labelledby="dash-mes" className="space-y-4 border-t border-border pt-6">
+      {/* O mês: a frase, os três valores e a barra (já saiu, a pagar, livre) */}
+      <section aria-labelledby="dash-mes" className="space-y-4 px-4 pt-4">
         <SectionHeading
           id="dash-mes"
-          number={1}
-          eyebrow={isFutureMonth ? 'o mês · previsto' : 'o mês'}
-          title="Quanto entrou e"
-          emphasis="quanto saiu"
+          // Mês corrente: "até agora"; meses passados: o nome do mês; futuros: "previsto".
+          title={isCurrentMonth || isFutureMonth ? 'Resumo do mês' : 'Resumo do mês de'}
+          emphasis={
+            isFutureMonth ? 'previsto' : isCurrentMonth ? 'até agora' : monthName(selectedMonth)
+          }
         />
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-3 gap-3 sm:gap-4">
           {[
-            { label: 'Entrou', value: monthIn, change: incomeChange, invert: false },
-            { label: 'Saiu', value: monthOut, change: expenseChange, invert: true },
+            { label: 'Entrou', value: monthIn, dot: null, note: null },
+            { label: 'Já saiu', value: monthOut, dot: 'bg-rose-500', note: null },
+            {
+              label: 'A pagar',
+              value: monthDue,
+              dot: 'bg-orange-500',
+              note: nextDue > 0 ? 'com as próximas contas' : null,
+            },
           ].map((item) => (
             <div key={item.label} className="min-w-0 space-y-0.5">
-              <p className="text-sm text-muted-foreground">{item.label}</p>
-              <Amount value={item.value} className="text-2xl font-bold sm:text-3xl" />
-              {!isFutureMonth && (
-                <div>
-                  <TrendBadge value={item.change} invert={item.invert} versus={previousMonth} />
-                </div>
+              <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                {item.dot && <span className={cn('h-2 w-2 rounded-full', item.dot)} aria-hidden />}
+                {item.label}
+              </p>
+              <Amount value={item.value} className="text-xl font-bold sm:text-3xl" />
+              {item.note && (
+                <p className="font-mono text-[11px] lowercase text-muted-foreground">{item.note}</p>
               )}
             </div>
           ))}
@@ -520,70 +491,52 @@ function DashboardContent() {
             className="flex h-3 overflow-hidden rounded-full bg-muted"
             role="img"
             aria-label={
-              monthIn > 0
-                ? `Saiu ${Math.round(outShare)}% do que entrou; ficou ${Math.round(keptShare)}%`
-                : 'Sem entradas no mês'
+              barBase > 0
+                ? `Já saiu ${Math.round(outShare)}%, a pagar ${Math.round(dueShare)}%, livre ${Math.round(freeShare)}%`
+                : 'Sem movimento no mês'
             }
           >
             <div className="h-full bg-rose-500" style={{ width: `${outShare}%` }} />
-            <div className="h-full bg-emerald-500" style={{ width: `${keptShare}%` }} />
-          </div>
-          <div className="mt-2 flex justify-between font-mono text-xs lowercase text-muted-foreground">
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-rose-500" aria-hidden />
-              saiu {Math.round(outShare)}%
-            </span>
-            <span className="flex items-center gap-1.5">
-              ficou {Math.round(keptShare)}%
-              <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />
-            </span>
+            <div className="h-full bg-orange-500" style={{ width: `${dueShare}%` }} />
+            <div className="h-full bg-emerald-500" style={{ width: `${freeShare}%` }} />
           </div>
         </div>
+        {/* O que o mês significa, na mesma conta da barra, logo abaixo dela. */}
+        <p className="max-w-2xl text-[15px] leading-relaxed text-muted-foreground sm:text-base">
+          {heroSentence}
+        </p>
       </section>
 
-      <div className="grid items-start gap-x-10 gap-y-6 lg:grid-cols-2">
+      {/* Blocos em card vão de borda a borda, como o card do saldo. */}
+      <div className="grid gap-4 sm:gap-5 lg:grid-cols-2">
         {/* Pra onde foi o dinheiro */}
+        {/* Categorias e próximas contas em cards, como o do saldo. */}
         <section
           aria-labelledby="dash-categorias"
-          className="min-w-0 space-y-4 border-t border-border pt-6"
+          className="min-w-0 space-y-4 rounded-3xl border border-border bg-card p-5 shadow-sm sm:p-6"
         >
-          <SectionHeading
-            id="dash-categorias"
-            number={2}
-            eyebrow="categorias"
-            title="Pra onde foi"
-            emphasis="seu dinheiro"
+          <SectionHeading id="dash-categorias" title="Pra onde foi" emphasis="seu dinheiro" />
+          {/* Só as três maiores; o resto vira uma linha (o detalhe fica na
+              análise completa). */}
+          <TopCategories
+            slices={data.expensesByCategory}
+            visible={3}
+            othersLabel="Outras categorias"
+            plain
           />
-          <TopCategories slices={data.expensesByCategory} />
         </section>
 
         {/* Contas a pagar */}
         <section
           aria-labelledby="dash-contas"
-          className="min-w-0 space-y-3 border-t border-border pt-6"
+          className="min-w-0 space-y-3 rounded-3xl border border-border bg-card p-5 shadow-sm sm:p-6"
         >
-          <SectionHeading
-            id="dash-contas"
-            number={3}
-            eyebrow="a pagar"
-            title="Próximas"
-            emphasis="contas"
-            aside={
-              <span
-                className={cn(
-                  'shrink-0 font-mono text-xs lowercase',
-                  overdueCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-muted-foreground',
-                )}
-              >
-                {billsSummary || 'tudo em dia'}
-              </span>
-            }
-          />
+          <SectionHeading id="dash-contas" title="Próximas" emphasis="contas" />
           {bills.length === 0 ? (
             <p className="py-4 text-sm text-muted-foreground">Nenhuma conta em aberto.</p>
           ) : (
             <>
-              <ul className="divide-y divide-border">
+              <ul>
                 {visibleBills.map((bill) => (
                   <BillRow key={`${bill.kind}-${bill.id}`} bill={bill} />
                 ))}
@@ -959,7 +912,7 @@ function BillRow({ bill }: { bill: UpcomingBill }) {
     </>
   );
   return (
-    <li className="py-3">
+    <li className="py-1.5">
       {isInvoice && bill.cardId ? (
         <Link
           // A fatura é identificada pelo mês do vencimento.

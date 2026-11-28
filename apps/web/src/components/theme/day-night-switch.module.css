@@ -1,0 +1,218 @@
+/*
+ * Interruptor dia/noite (ver day-night-switch.tsx). De dia: céu azul, nuvens
+ * à direita e o sol à esquerda. De noite: céu escuro, estrelas à esquerda e a
+ * lua à direita. Na troca, o botão desliza com um leve passo do ponto, o sol
+ * gira e vira lua (as crateras aparecem), as nuvens descem e somem e as
+ * estrelas acendem uma a uma. Tudo em CSS; com movimento reduzido, troca seca.
+ */
+
+.switch {
+  --w: 72px;
+  --h: 32px;
+  --pad: 3px;
+  --k: calc(var(--h) - 2 * var(--pad));
+  --travel: calc(var(--w) - var(--k) - 2 * var(--pad));
+  --ease: cubic-bezier(0.65, -0.2, 0.35, 1.25);
+  --dur: 550ms;
+
+  position: relative;
+  isolation: isolate;
+  display: inline-block;
+  flex-shrink: 0;
+  width: var(--w);
+  height: var(--h);
+  overflow: hidden;
+  border-radius: 999px;
+  cursor: pointer;
+  /* Trilho afundado, como na referência. */
+  box-shadow:
+    inset 0 2px 5px rgb(0 0 0 / 0.35),
+    inset 0 -1px 2px rgb(255 255 255 / 0.25),
+    0 1px 0 rgb(255 255 255 / 0.5);
+}
+
+.switch:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+
+.sm {
+  --w: 52px;
+  --h: 26px;
+}
+
+.layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.day {
+  background: linear-gradient(180deg, #4d9be8 0%, #8cc6f5 100%);
+}
+
+.night {
+  background: linear-gradient(180deg, #161b29 0%, #343b50 100%);
+  opacity: 0;
+  transition: opacity var(--dur) ease;
+}
+
+.switch[data-dark] .night {
+  opacity: 1;
+}
+
+/* Nuvens: à direita, na parte de baixo; descem e somem à noite. */
+.clouds {
+  transition:
+    transform var(--dur) var(--ease),
+    opacity calc(var(--dur) * 0.6) ease;
+}
+
+.switch[data-dark] .clouds {
+  transform: translateY(70%);
+  opacity: 0;
+}
+
+.cloud {
+  position: absolute;
+  border-radius: 999px;
+  background: #fff;
+}
+
+.cloudBack {
+  background: rgb(255 255 255 / 0.6);
+}
+
+/* Estrelas: à esquerda; acendem em sequência à noite. */
+.star {
+  position: absolute;
+  width: var(--s, 2px);
+  height: var(--s, 2px);
+  border-radius: 999px;
+  background: #fff;
+  opacity: 0;
+  transform: scale(0.2);
+  transition:
+    opacity 300ms ease,
+    transform 300ms ease;
+}
+
+.sparkle {
+  border-radius: 0;
+  background: none;
+}
+
+/* Brilho de quatro pontas, feito com dois traços cruzados. */
+.sparkle::before,
+.sparkle::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: 1px;
+  background: #fff;
+}
+
+.sparkle::before {
+  width: 100%;
+  height: 22%;
+}
+
+.sparkle::after {
+  width: 22%;
+  height: 100%;
+}
+
+.switch[data-dark] .star {
+  opacity: 0.9;
+  transform: scale(1);
+  transition-delay: calc(var(--dur) * 0.35 + var(--d, 0ms));
+}
+
+/* O botão: anéis de luz em volta, o sol e a lua empilhados. */
+.knob {
+  position: absolute;
+  top: var(--pad);
+  left: var(--pad);
+  width: var(--k);
+  height: var(--k);
+  transition: transform var(--dur) var(--ease);
+}
+
+.switch[data-dark] .knob {
+  transform: translateX(var(--travel));
+}
+
+.ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: -1;
+  width: var(--r);
+  height: var(--r);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.13);
+  transform: translate(-50%, -50%);
+}
+
+.orb {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  transition:
+    opacity calc(var(--dur) * 0.7) ease,
+    transform var(--dur) var(--ease);
+}
+
+.sun {
+  background: radial-gradient(circle at 35% 30%, #ffe48a 0%, #f6c33d 55%, #e7a51b 100%);
+  box-shadow:
+    0 2px 5px rgb(0 0 0 / 0.3),
+    inset -2px -3px 4px rgb(0 0 0 / 0.12);
+}
+
+.moon {
+  background: radial-gradient(circle at 35% 30%, #f3f5f9 0%, #cfd4dd 60%, #aab1be 100%);
+  box-shadow:
+    0 2px 5px rgb(0 0 0 / 0.4),
+    inset -2px -3px 4px rgb(0 0 0 / 0.15);
+  opacity: 0;
+  transform: rotate(-120deg) scale(0.85);
+}
+
+.switch[data-dark] .sun {
+  opacity: 0;
+  transform: rotate(120deg) scale(0.85);
+}
+
+.switch[data-dark] .moon {
+  opacity: 1;
+  transform: none;
+}
+
+.crater {
+  position: absolute;
+  border-radius: 999px;
+  background: #9ba2b1;
+  box-shadow: inset 1px 1px 1px rgb(0 0 0 / 0.25);
+}
+
+/* Passar o mouse: o botão "respira". */
+.switch:hover .orb {
+  filter: brightness(1.06);
+}
+
+/* Antes de a página assentar (hidratação), sem animação. */
+.switch:not([data-live]) *,
+.switch:not([data-live]) *::before,
+.switch:not([data-live]) *::after {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch *,
+  .switch *::before,
+  .switch *::after {
+    transition: none !important;
+  }
+}

@@ -21,7 +21,6 @@ import {
   Users,
   Truck,
   User,
-  Sparkles,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
@@ -294,22 +293,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           <Link
             href="/app/conta"
             title={collapsed ? 'Minha Conta' : undefined}
-            className={navLinkClass(pathname === '/app/conta')}
+            className={navLinkClass(pathname === '/app/conta' || pathname === ASSINATURA_PATH)}
           >
             <User className="h-4 w-4 shrink-0" />
             <span className={cn(collapsed && 'lg:hidden')}>Minha Conta</span>
           </Link>
-          <Link
-            href="/app/conta/assinatura"
-            title={collapsed ? 'Assinatura' : undefined}
-            className={navLinkClass(pathname === '/app/conta/assinatura')}
-          >
-            <Sparkles className="h-4 w-4 shrink-0" />
-            <span className={cn(collapsed && 'lg:hidden')}>Assinatura</span>
-          </Link>
-          {/* Tema: segue o sistema por padrão; dá para fixar claro ou escuro. */}
-          <div className={cn('px-1 pb-2 pt-1', collapsed && 'lg:hidden')}>
-            <p className="mb-1.5 px-2 text-xs font-medium text-muted-foreground">Tema</p>
+          {/* Tema: o interruptor alinhado com os ícones do menu (mesmo px-3 dos links). */}
+          <div className={cn('flex items-center px-3 py-1.5', collapsed && 'lg:hidden')}>
             <ThemeSelect />
           </div>
           {collapsed && (
@@ -348,7 +338,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
       {/* Main content */}
       <main className="flex-1 overflow-auto bg-surface min-w-0 lg:h-screen lg:min-h-0">
-        <div className="mx-auto max-w-6xl p-4 sm:p-6 lg:p-8">
+        {/* Laterais com metade do respiro vertical: o conteúdo usa mais a largura. */}
+        <div className="mx-auto max-w-6xl px-2 py-4 sm:px-3 sm:py-6 lg:px-4 lg:py-8">
           <SubscriptionBanner access={subscriptionAccess} pathname={pathname} />
           <WhatsappBanner verified={user.whatsappVerified} pathname={pathname} />
           {routeAvailable ? (

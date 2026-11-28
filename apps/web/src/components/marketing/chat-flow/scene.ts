@@ -212,10 +212,12 @@ export function createChatStage(
     // Mesmo corte do CSS (`lg`): no desktop o celular fica à esquerda e o texto
     // à direita; no celular, o texto vai em cima e o aparelho desce.
     wide = w >= 1024;
+    // No celular o texto e o aparelho se alternam: o aparelho fica no meio.
+    // (um pouco abaixo do meio, para não encostar no rótulo e na barra do topo).
     if (wide) camera.setViewOffset(w, h, w * 0.2, 0, w, h);
-    else camera.setViewOffset(w, h, 0, -h * 0.13, w, h);
-    // Telas estreitas: recua para o aparelho caber.
-    camera.zoom = wide ? 1 : Math.min(1, (w / h) * 1.3);
+    else camera.setViewOffset(w, h, 0, -h * 0.05, w, h);
+    // Telas estreitas: recua para o aparelho (e o comprovante) caberem.
+    camera.zoom = wide ? 1 : Math.min(1, (w / h) * 1.38);
     camera.updateProjectionMatrix();
   }
 

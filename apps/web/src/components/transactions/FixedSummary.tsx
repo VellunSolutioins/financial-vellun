@@ -110,19 +110,17 @@ export function FixedSummary({ version }: Props) {
       {summary && summary.byCategory.length > 0 && (
         <section
           aria-labelledby="fixos-categorias"
-          className="space-y-4 border-t border-border pt-6"
+          className="space-y-4 rounded-3xl border border-border bg-card p-5 shadow-sm sm:p-6"
         >
-          <SectionHeading
-            id="fixos-categorias"
-            number={1}
-            eyebrow="por categoria"
-            title="Para onde vão"
-            emphasis="os fixos"
-          />
+          <SectionHeading id="fixos-categorias" title="Para onde vão" emphasis="os fixos" />
+          {/* Como no Início: as três maiores e o resto numa linha. */}
           <TopCategories
             slices={summary.byCategory}
             label="Despesas fixas por categoria"
             emptyText="Sem despesas fixas."
+            visible={3}
+            othersLabel="Outras categorias"
+            plain
           />
         </section>
       )}

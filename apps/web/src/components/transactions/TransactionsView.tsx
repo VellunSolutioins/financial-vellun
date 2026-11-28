@@ -2,13 +2,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState, Suspense } from 'react';
-import {
-  AlertTriangle,
-  ArrowLeftRight,
-  Plus,
-  SlidersHorizontal,
-  Undo2,
-} from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, Plus, SlidersHorizontal, Undo2 } from 'lucide-react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -585,7 +579,8 @@ function TransacoesContent() {
       )}
 
       {/* Abas, conta/cartão e "Buscar e filtrar" numa linha; os filtros abrem embaixo. */}
-      <div className="space-y-3 border-t border-border pt-6">
+      {/* Lista em card, como os blocos do Início. */}
+      <div className="space-y-3 rounded-3xl border border-border bg-card p-5 shadow-sm sm:p-6">
         <div className="flex flex-wrap items-center gap-2">
           {tabs && (
             <div

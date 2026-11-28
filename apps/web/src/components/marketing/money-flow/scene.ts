@@ -35,6 +35,29 @@ const STACK_SCALE = 0.55;
 const COIN_THICK = 0.24 * STACK_SCALE;
 const FLOWING = 12;
 
+/**
+ * Celular: o quanto de mundo (largura × altura, em unidades) cada capítulo
+ * precisa mostrar, e a direção da câmera (mais de frente que no desktop, para
+ * a fileira de caixas ocupar a largura da tela em vez de ir na diagonal).
+ */
+const FIT = {
+  overview: { w: 12.5, h: 9 },
+  boxes: { w: 10.8, h: 6.2 },
+  chart: { w: 10.8, h: 7.6 },
+};
+/**
+ * Vem da direita e mais baixa que no desktop: o tubo de entrada (atrás, à
+ * esquerda) sai pela borda esquerda da tela em vez de subir para cima do
+ * texto, e as caixas ficam de frente, na horizontal.
+ */
+const MOBILE_DIR = new THREE.Vector3(0.62, 0.56, 1).normalize();
+/** No celular, a câmera mira um pouco à direita do desktop: o centro vira as caixas. */
+const MOBILE_AIM = new THREE.Vector3(0.9, -0.2, 0.9);
+const lerpFit = (a: { w: number; h: number }, b: { w: number; h: number }, t: number) => ({
+  w: a.w + (b.w - a.w) * t,
+  h: a.h + (b.h - a.h) * t,
+});
+
 /** Câmeras de cada capítulo: posição, alvo. */
 const SHOTS = {
   overview: { pos: new THREE.Vector3(15.5, 17, 20), tgt: new THREE.Vector3(-1.2, 1.4, -1.4) },
@@ -89,7 +112,8 @@ function valueSprite(value: string, label: string) {
 
 export interface FlowStage {
   render(p: number, time: number): void;
-  resize(width: number, height: number): void;
+  /** `topInset`: px ocupados pelo texto no topo (celular); a cena fica abaixo. */
+  resize(width: number, height: number, topInset?: number): void;
   dispose(): void;
 }
 
@@ -165,11 +189,16 @@ export function createFlowStage(canvasEl: HTMLCanvasElement, svg: string): FlowS
   // Rede de canos: entrada → conector → uma caixa por categoria.
   const inlet = new THREE.Vector3(-6.2, 4.6, -6.2);
   const hub = new THREE.Vector3(-2.6, 2.2, -2.6);
-  const main = new THREE.CatmullRomCurve3([
-    inlet,
-    new THREE.Vector3(-5.2, 3.6, -5.0),
-    new THREE.Vector3(-3.8, 2.6, -3.6),
-    hub,
+  const descent = [new THREE.Vector3(-5.2, 3.6, -5.0), new THREE.Vector3(-3.8, 2.6, -3.6), hub];
+  const main = new THREE.CatmullRomCurve3([inlet, ...descent]);
+  // Celular: a entrada vem de fora da tela, pela esquerda (para o lado e um
+  // pouco para a frente, já que a câmera de lá olha da direita), e não sobe
+  // até o texto.
+  const mainMobile = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-19, 3.4, 1.6),
+    new THREE.Vector3(-11, 3.9, -2.6),
+    new THREE.Vector3(-7.2, 4.1, -5.4),
+    ...descent,
   ]);
   const branches = CATEGORIES.map(({ x }) => {
     const back = BOX.z - BOX.d / 2;
@@ -184,7 +213,10 @@ export function createFlowStage(canvasEl: HTMLCanvasElement, svg: string): FlowS
   });
   const tube = (curve: THREE.Curve<THREE.Vector3>) =>
     new THREE.Mesh(new THREE.TubeGeometry(curve, 96, PIPE_R, 20, false), glass);
-  scene.add(tube(main));
+  const mainTube = tube(main);
+  const mainTubeMobile = tube(mainMobile);
+  mainTubeMobile.visible = false;
+  scene.add(mainTube, mainTubeMobile);
   branches.forEach((b) => scene.add(tube(b)));
 
   // Peças azuis: tampa da entrada, conector em cruz e luvas nas emendas.
@@ -271,13 +303,19 @@ export function createFlowStage(canvasEl: HTMLCanvasElement, svg: string): FlowS
     return c;
   };
 
-  const routes = branches.map((b) => {
-    const path = new THREE.CurvePath<THREE.Vector3>();
-    path.add(main);
-    path.add(b);
-    return path;
-  });
-  const routeLen = routes.map((r) => r.getLength());
+  const routesFrom = (head: THREE.Curve<THREE.Vector3>) =>
+    branches.map((b) => {
+      const path = new THREE.CurvePath<THREE.Vector3>();
+      path.add(head);
+      path.add(b);
+      return path;
+    });
+  const routesWide = routesFrom(main);
+  const routesMobile = routesFrom(mainMobile);
+  let routes = routesWide;
+  const lenWide = routesWide.map((r) => r.getLength());
+  const lenMobile = routesMobile.map((r) => r.getLength());
+  let routeLen = lenWide;
   const flowing = Array.from({ length: FLOWING }, (_, i) => {
     const coin = makeCoin(FLOW_SCALE);
     scene.add(coin);
@@ -298,6 +336,9 @@ export function createFlowStage(canvasEl: HTMLCanvasElement, svg: string): FlowS
   const camera = new THREE.PerspectiveCamera(24, 16 / 9, 0.5, 200);
   // Em telas estreitas a câmera recua: a rede inteira precisa caber na largura.
   let reach = 1;
+  let mobile = false;
+  let frameH = 1;
+  let belowH = 1;
   const pos = new THREE.Vector3();
   const tgt = new THREE.Vector3();
   const tmp = new THREE.Vector3();
@@ -327,7 +368,22 @@ export function createFlowStage(canvasEl: HTMLCanvasElement, svg: string): FlowS
       pos.lerpVectors(SHOTS.boxes.pos, SHOTS.chart.pos, t);
       tgt.lerpVectors(SHOTS.boxes.tgt, SHOTS.chart.tgt, t);
     }
-    camera.position.copy(tgt).addScaledVector(pos.sub(tgt), reach);
+    if (mobile) {
+      // Celular (retrato): câmera mais de frente, com as caixas em linha na
+      // horizontal e os canos subindo para o fundo. A distância é a menor em
+      // que a cena cabe na largura e na altura livre abaixo do texto.
+      const fit =
+        shot <= 1
+          ? lerpFit(FIT.overview, FIT.boxes, shot)
+          : lerpFit(FIT.boxes, FIT.chart, shot - 1);
+      const tanV = Math.tan((camera.fov / 2) * (Math.PI / 180));
+      const byWidth = fit.w / 2 / (tanV * camera.aspect);
+      const byHeight = (fit.h / 2 / tanV) * (frameH / belowH);
+      tgt.add(MOBILE_AIM);
+      camera.position.copy(tgt).addScaledVector(MOBILE_DIR, Math.max(byWidth, byHeight));
+    } else {
+      camera.position.copy(tgt).addScaledVector(pos.sub(tgt), reach);
+    }
     camera.lookAt(tgt);
   }
 
@@ -337,7 +393,8 @@ export function createFlowStage(canvasEl: HTMLCanvasElement, svg: string): FlowS
 
     // Moedas nos canos: rolam (giro = distância ÷ raio) e somem dentro da caixa.
     flowing.forEach((f) => {
-      const u = (time * 0.07 + f.offset) % 1;
+      // Mesma velocidade nos dois traçados: o do celular é mais comprido.
+      const u = ((time * 0.07 * lenWide[f.route]) / routeLen[f.route] + f.offset) % 1;
       const route = routes[f.route];
       route.getPointAt(u, f.coin.position);
       route.getTangentAt(u, tangent);
@@ -364,7 +421,7 @@ export function createFlowStage(canvasEl: HTMLCanvasElement, svg: string): FlowS
     renderer.render(scene, camera);
   }
 
-  function resize(w: number, h: number) {
+  function resize(w: number, h: number, topInset = 0) {
     renderer.setSize(w, h, false);
     const aspect = w / h;
     camera.aspect = aspect;
@@ -374,12 +431,24 @@ export function createFlowStage(canvasEl: HTMLCanvasElement, svg: string): FlowS
     const free = Math.max(0.3, (w - textRight) / w);
     // Mesmo corte do CSS (\`lg\`, 1024 px): texto à esquerda daqui para cima.
     const wide = w >= 1024;
-    reach = wide ? Math.max(1, 1.06 / (free * aspect)) : Math.max(1, Math.pow(1.6 / aspect, 0.85));
+    // Celular: a cena cabe na altura que sobra abaixo do texto.
+    const below = Math.max(h * 0.35, h - topInset);
+    mobile = !wide;
+    routes = mobile ? routesMobile : routesWide;
+    routeLen = mobile ? lenMobile : lenWide;
+    mainTube.visible = !mobile;
+    mainTubeMobile.visible = mobile;
+    cap.visible = !mobile;
+    frameH = h;
+    belowH = below;
+    reach = wide
+      ? Math.max(1, 1.06 / (free * aspect))
+      : Math.max(1, Math.pow(1.6 / aspect, 0.85)) * Math.max(1, (h / below) * 0.68);
     // Telas largas: a cena se centra no espaço que sobra à direita do texto
     // (container de 1200 px, 32 px de margem, coluna de 30rem e um respiro).
     // Estreitas: a cena desce, e o texto fica em cima.
     if (wide) camera.setViewOffset(w, h, -textRight / 2, 0, w, h);
-    else camera.setViewOffset(w, h, 0, -h * 0.17, w, h);
+    else camera.setViewOffset(w, h, 0, -(h - below) / 2, w, h);
     camera.updateProjectionMatrix();
   }
 
