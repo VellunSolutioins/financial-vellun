@@ -142,7 +142,7 @@ jobs:
     name: Auditoria de dependências
     runs-on: ubuntu-latest
     # Informativo por enquanto: o repositório tem um passivo conhecido (avisos
-    # que só fecham com Nest 11 e zod 4, e pacotes transitivos). Passar para
+    # que só fecham com Nest 11 e pacotes transitivos). Passar para
     # bloqueante assim que o passivo for zerado — é o que dá sentido ao job.
     continue-on-error: true
     steps:
@@ -177,6 +177,17 @@ jobs:
           # Histórico completo: um segredo removido no último commit continua
           # nos anteriores, e é de lá que precisa ser rotacionado.
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@v2
+      # CLI do gitleaks (MIT) em vez da `gitleaks/gitleaks-action`: a action
+      # exige licença paga para repositórios de organização. Versão e checksum
+      # fixos; para atualizar, troque os dois (arquivo `*_checksums.txt` da
+      # release).
+      - name: gitleaks
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --verbose --exit-code 1 .
