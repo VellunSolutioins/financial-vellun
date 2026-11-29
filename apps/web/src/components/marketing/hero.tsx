@@ -28,7 +28,10 @@ export function Hero() {
               </span>
               controle financeiro pelo whatsapp
             </span>
-            <span>
+            {/* No celular a hora fica sempre na segunda linha. Antes, a linha
+                cabia inteira com a fonte reserva e quebrava quando a mono
+                carregava, empurrando o hero 20 px (CLS de 0,25). */}
+            <span className="basis-full sm:basis-auto">
               <LiveClock /> em brasília
             </span>
           </p>

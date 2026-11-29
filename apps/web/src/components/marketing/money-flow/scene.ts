@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { coinMesh, zRelief } from '../hero-wallet/scene';
+import { sceneAntialias, scenePixelRatio, sceneShadowMapSize } from '../scene-gate';
 import { flowPose } from './timeline';
 
 /**
@@ -114,12 +115,18 @@ export interface FlowStage {
   render(p: number, time: number): void;
   /** `topInset`: px ocupados pelo texto no topo (celular); a cena fica abaixo. */
   resize(width: number, height: number, topInset?: number): void;
+  /** Compila os shaders sem travar a página (antes do primeiro `render`). */
+  warm(): Promise<void>;
   dispose(): void;
 }
 
 export function createFlowStage(canvasEl: HTMLCanvasElement, svg: string): FlowStage {
-  const renderer = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const renderer = new THREE.WebGLRenderer({
+    canvas: canvasEl,
+    antialias: sceneAntialias(),
+    alpha: true,
+  });
+  renderer.setPixelRatio(scenePixelRatio());
   renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -142,7 +149,8 @@ export function createFlowStage(canvasEl: HTMLCanvasElement, svg: string): FlowS
   sun.target.position.set(0, 0, 0.5);
   scene.add(sun.target);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  // Metade da resolução nas telas de toque; o raio do VSM já borra a borda.
+  sun.shadow.mapSize.setScalar(sceneShadowMapSize());
   sun.shadow.camera.left = -11;
   sun.shadow.camera.right = 11;
   sun.shadow.camera.top = 11;
@@ -467,5 +475,11 @@ export function createFlowStage(canvasEl: HTMLCanvasElement, svg: string): FlowS
     renderer.dispose();
   }
 
-  return { render, resize, dispose };
+  const warm = () =>
+    renderer.compileAsync(scene, camera).then(
+      () => undefined,
+      () => undefined,
+    );
+
+  return { render, resize, warm, dispose };
 }

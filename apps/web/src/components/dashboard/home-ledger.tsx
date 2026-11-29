@@ -50,13 +50,17 @@ export function SectionHeading({
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-/** Sobe do valor anterior (0 na primeira vez) até `target`; parado com movimento reduzido. */
-function useCountUp(target: number, duration = 700) {
-  const [value, setValue] = useState(() => (prefersReducedMotion() ? target : 0));
+/**
+ * Sobe do valor anterior (0 na primeira vez) até `target`; parado com
+ * movimento reduzido. Com `enabled` falso não anima nem agenda quadros: antes,
+ * todo `Amount` rodava a animação mesmo sem mostrá-la.
+ */
+function useCountUp(target: number, enabled: boolean, duration = 700) {
+  const [value, setValue] = useState(() => (!enabled || prefersReducedMotion() ? target : 0));
   const from = useRef(value);
 
   useEffect(() => {
-    if (prefersReducedMotion()) {
+    if (!enabled || prefersReducedMotion()) {
       from.current = target;
       setValue(target);
       return;
@@ -74,17 +78,35 @@ function useCountUp(target: number, duration = 700) {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [target, duration]);
+  }, [target, enabled, duration]);
 
   return value;
 }
 
 const fullCurrency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 
+/** O número desenhado: "R$" e centavos menores, reais em destaque. */
+function AmountDigits({ value, className }: { value: number; className?: string }) {
+  const [reais, cents] = Math.abs(value).toFixed(2).split('.');
+  return (
+    <span aria-hidden className={cn('inline-flex items-baseline', className)}>
+      <span className="mr-[0.2em] self-start pt-[0.18em] text-[0.42em] font-semibold text-muted-foreground">
+        {value < 0 ? '−R$' : 'R$'}
+      </span>
+      {Number(reais).toLocaleString('pt-BR')}
+      <span className="text-[0.5em] font-semibold text-muted-foreground">,{cents}</span>
+    </span>
+  );
+}
+
 /**
  * "R$ 21.750,86" com o "R$" e os centavos menores e mais claros: o olho lê
  * primeiro os reais. O valor animado é só visual; a leitura assistiva recebe
  * o valor final.
+ *
+ * Animado, o valor final fica invisível na mesma célula do grid e segura a
+ * largura: o número que cresce não empurra o que está ao lado (era o CLS do
+ * card de saldo, plano 019 item 1.5).
  */
 export function Amount({
   value,
@@ -95,19 +117,20 @@ export function Amount({
   animate?: boolean;
   className?: string;
 }) {
-  const animated = useCountUp(value);
-  const shown = animate ? animated : value;
-  const [reais, cents] = Math.abs(shown).toFixed(2).split('.');
-  return (
-    <span className={cn('inline-flex items-baseline tabular-nums', className)}>
-      <span className="sr-only">{fullCurrency.format(value)}</span>
-      <span aria-hidden className="inline-flex items-baseline">
-        <span className="mr-[0.2em] self-start pt-[0.18em] text-[0.42em] font-semibold text-muted-foreground">
-          {shown < 0 ? '−R$' : 'R$'}
-        </span>
-        {Number(reais).toLocaleString('pt-BR')}
-        <span className="text-[0.5em] font-semibold text-muted-foreground">,{cents}</span>
+  const shown = useCountUp(value, animate);
+  if (!animate) {
+    return (
+      <span className={cn('inline-flex items-baseline tabular-nums', className)}>
+        <span className="sr-only">{fullCurrency.format(value)}</span>
+        <AmountDigits value={value} />
       </span>
+    );
+  }
+  return (
+    <span className={cn('inline-grid tabular-nums', className)}>
+      <span className="sr-only">{fullCurrency.format(value)}</span>
+      <AmountDigits value={value} className="invisible col-start-1 row-start-1" />
+      <AmountDigits value={shown} className="col-start-1 row-start-1" />
     </span>
   );
 }

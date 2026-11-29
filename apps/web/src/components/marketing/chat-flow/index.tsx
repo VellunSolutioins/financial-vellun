@@ -8,6 +8,7 @@ import {
   useStoryRefs,
   type StoryChapter,
 } from '../scroll-story';
+import { SCROLL_SECTION_ROOT_MARGIN, prefersLiteScenes, whenSceneWanted } from '../scene-gate';
 import { container } from '../styles';
 import { CHAPTER_SPANS, chapterOpacity } from './timeline';
 
@@ -136,24 +137,37 @@ export function ChatFlow() {
       if (stage && r.width && r.height) stage.resize(r.width, r.height);
     };
 
-    void Promise.all([
-      import('./scene'),
-      fetch('/marca/zeloo-simbolo.svg').then((r) => r.text()),
-      // A tela do celular usa a fonte do site: espera ela carregar.
-      document.fonts.ready,
-    ]).then(([{ createChatStage }, svg]) => {
+    // A cena só nasce depois da carga e perto da tela (`whenSceneWanted`);
+    // até lá, e para sempre no modo leve, a seção é só o texto.
+    const load = async () => {
+      const [{ createChatStage }, svg] = await Promise.all([
+        import('./scene'),
+        fetch('/marca/zeloo-simbolo.svg').then((r) => r.text()),
+        // A tela do celular usa a fonte do site: espera ela carregar.
+        document.fonts.ready,
+      ]);
       if (disposed) return;
+      let created: import('./scene').ChatStage;
       try {
-        stage = createChatStage(canvasEl, svg, getComputedStyle(document.body).fontFamily);
+        created = createChatStage(canvasEl, svg, getComputedStyle(document.body).fontFamily);
       } catch {
         return; // Sem WebGL: fica só o texto.
       }
+      await created.warm();
+      if (disposed) {
+        created.dispose();
+        return;
+      }
+      stage = created;
       canvasEl.dataset.ready = '';
       size();
       readScroll();
       p = target;
       stage.render(paint(), time);
-    });
+    };
+    const cancelLoad = prefersLiteScenes()
+      ? () => {}
+      : whenSceneWanted(section, () => void load(), SCROLL_SECTION_ROOT_MARGIN);
 
     const observer = new IntersectionObserver(([entry]) =>
       entry.isIntersecting ? start() : stop(),
@@ -167,6 +181,7 @@ export function ChatFlow() {
 
     return () => {
       disposed = true;
+      cancelLoad();
       stop();
       observer.disconnect();
       resizer.disconnect();

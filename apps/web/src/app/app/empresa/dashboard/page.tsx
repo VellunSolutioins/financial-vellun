@@ -1,17 +1,8 @@
 'use client';
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import {
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Legend,
-} from 'recharts';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { CashFlowChartLazy } from '@/components/dashboard/lazy-charts';
 import { apiClient } from '@/lib/api-client';
 import { useFinancialResources } from '@/hooks/useFinancialResources';
 import { resourceQuery, useResourceFilter } from '@/hooks/useResourceFilter';
@@ -111,13 +102,28 @@ function EmpresaDashboardContent() {
           {/* Summary cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {[
-              { label: 'Saldo Total', value: data.totalBalance, color: 'text-blue-600 dark:text-blue-400' },
-              { label: 'Receitas', value: data.totalIncome, color: 'text-green-600 dark:text-green-400' },
-              { label: 'Despesas', value: data.totalExpense, color: 'text-red-600 dark:text-red-400' },
+              {
+                label: 'Saldo Total',
+                value: data.totalBalance,
+                color: 'text-blue-600 dark:text-blue-400',
+              },
+              {
+                label: 'Receitas',
+                value: data.totalIncome,
+                color: 'text-green-600 dark:text-green-400',
+              },
+              {
+                label: 'Despesas',
+                value: data.totalExpense,
+                color: 'text-red-600 dark:text-red-400',
+              },
               {
                 label: 'Resultado',
                 value: data.netResult,
-                color: data.netResult >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400',
+                color:
+                  data.netResult >= 0
+                    ? 'text-green-600 dark:text-green-400'
+                    : 'text-red-600 dark:text-red-400',
               },
             ].map((card) => (
               <Card key={card.label}>
@@ -145,48 +151,7 @@ function EmpresaDashboardContent() {
                   Sem movimentações confirmadas no período
                 </div>
               ) : (
-                <ResponsiveContainer width="100%" height={260}>
-                  <AreaChart data={data.cashFlow}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis
-                      dataKey="date"
-                      tick={{ fontSize: 12 }}
-                      tickFormatter={(d: string) =>
-                        formatDateBR(d, { day: '2-digit', month: '2-digit' })
-                      }
-                    />
-                    <YAxis tick={{ fontSize: 12 }} />
-                    <Tooltip
-                      formatter={(v) => (typeof v === 'number' ? formatCurrency(v) : String(v))}
-                      labelFormatter={(d) => formatDateBR(d as string)}
-                    />
-                    <Legend />
-                    <Area
-                      type="monotone"
-                      dataKey="income"
-                      name="Receitas"
-                      stroke="#10b981"
-                      fill="#10b981"
-                      fillOpacity={0.2}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="expense"
-                      name="Despesas"
-                      stroke="#ef4444"
-                      fill="#ef4444"
-                      fillOpacity={0.2}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="balance"
-                      name="Saldo acumulado"
-                      stroke="#3b82f6"
-                      fill="#3b82f6"
-                      fillOpacity={0.1}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
+                <CashFlowChartLazy data={data.cashFlow} />
               )}
             </CardContent>
           </Card>

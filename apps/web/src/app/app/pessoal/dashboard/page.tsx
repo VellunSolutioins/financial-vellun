@@ -1,6 +1,5 @@
 'use client';
-import { Suspense, useEffect, useMemo, useState } from 'react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight, CalendarClock, ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,6 +13,7 @@ import { CategoryBars } from '@/components/dashboard/CategoryBars';
 import { Amount, SectionHeading } from '@/components/dashboard/home-ledger';
 import { TopCategories } from '@/components/dashboard/TopCategories';
 import { ResourceCategoryChart } from '@/components/dashboard/ResourceCategoryChart';
+import { IncomeExpenseBarsLazy } from '@/components/dashboard/lazy-charts';
 import { useAuth } from '@/contexts/auth-context';
 import { apiClient } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
@@ -132,10 +132,6 @@ function monthLabelFull(ym: string) {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-function tooltipCurrency(v: unknown) {
-  return typeof v === 'number' ? formatCurrency(v) : String(v);
-}
-
 function monthRange(month: string) {
   const [year, monthNumber] = month.split('-').map(Number);
   const start = `${year}-${String(monthNumber).padStart(2, '0')}-01`;
@@ -238,10 +234,17 @@ function DashboardContent() {
   const [showAllBills, setShowAllBills] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
 
+  // Mês e recorte que `data` já cobre. A primeira carga vai sem período, e a
+  // API devolve o mês corrente: se o mês escolhido for esse, não há o que
+  // buscar de novo (antes, o mesmo resumo era pedido duas vezes na abertura).
+  const loadedKey = useRef<string | null>(null);
+
   useEffect(() => {
     apiClient
       .get<DashboardSummary>(`/dashboard/summary?${scopeParams}`)
       .then((d) => {
+        const currentMonth = d.monthlyComparison[d.monthlyComparison.length - 1]?.month;
+        if (currentMonth) loadedKey.current = `${currentMonth}|${scopeParams}`;
         setData(d);
         setSelectedMonth((current) => current || lastMonthWithMovement(d.monthlyComparison));
       })
@@ -253,6 +256,9 @@ function DashboardContent() {
 
   useEffect(() => {
     if (!selectedMonth) return;
+    const key = `${selectedMonth}|${scopeParams}`;
+    if (loadedKey.current === key) return;
+    loadedKey.current = key;
     const { start, end } = monthRange(selectedMonth);
     setLoading(true);
     apiClient
@@ -260,7 +266,11 @@ function DashboardContent() {
         `/dashboard/summary?period_start=${start}&period_end=${end}&${scopeParams}`,
       )
       .then(setData)
-      .catch(console.error)
+      .catch((err: unknown) => {
+        // Falhou: a próxima escolha do mesmo mês tenta de novo.
+        if (loadedKey.current === key) loadedKey.current = null;
+        console.error(err);
+      })
       .finally(() => setLoading(false));
   }, [selectedMonth, scopeParams]);
 
@@ -765,25 +775,7 @@ function DashboardContent() {
                 </Select>
               </CardHeader>
               <CardContent>
-                <ResponsiveContainer width="100%" height={240}>
-                  <BarChart data={evolutionData} barGap={2}>
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      vertical={false}
-                      stroke="hsl(var(--border))"
-                    />
-                    <XAxis
-                      dataKey="label"
-                      tick={{ fontSize: 11 }}
-                      axisLine={false}
-                      tickLine={false}
-                    />
-                    <YAxis tick={{ fontSize: 11 }} width={48} axisLine={false} tickLine={false} />
-                    <Tooltip formatter={tooltipCurrency} cursor={{ fill: 'hsl(var(--muted))' }} />
-                    <Bar dataKey="income" name="Receitas" fill="#10b981" radius={[6, 6, 0, 0]} />
-                    <Bar dataKey="expense" name="Gastos" fill="#f43f5e" radius={[6, 6, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
+                <IncomeExpenseBarsLazy data={evolutionData} xKey="label" />
                 <div className="mt-2 flex items-center justify-center gap-6 text-xs text-muted-foreground">
                   <span className="flex items-center gap-1.5">
                     <span className="h-2.5 w-2.5 rounded-full bg-[#10b981]" /> Receitas recebidas
@@ -807,30 +799,12 @@ function DashboardContent() {
                     Carregando...
                   </div>
                 ) : (
-                  <ResponsiveContainer width="100%" height={240}>
-                    <BarChart data={daily.days} barGap={1}>
-                      <CartesianGrid
-                        strokeDasharray="3 3"
-                        vertical={false}
-                        stroke="hsl(var(--border))"
-                      />
-                      <XAxis
-                        dataKey="day"
-                        tick={{ fontSize: 10 }}
-                        interval={1}
-                        axisLine={false}
-                        tickLine={false}
-                      />
-                      <YAxis tick={{ fontSize: 11 }} width={48} axisLine={false} tickLine={false} />
-                      <Tooltip
-                        formatter={tooltipCurrency}
-                        cursor={{ fill: 'hsl(var(--muted))' }}
-                        labelFormatter={(d) => `Dia ${d}`}
-                      />
-                      <Bar dataKey="income" name="Receitas" fill="#10b981" radius={[3, 3, 0, 0]} />
-                      <Bar dataKey="expense" name="Gastos" fill="#f43f5e" radius={[3, 3, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
+                  <IncomeExpenseBarsLazy
+                    data={daily.days}
+                    xKey="day"
+                    dense
+                    labelFormatter={(d) => `Dia ${String(d)}`}
+                  />
                 )}
               </CardContent>
             </Card>

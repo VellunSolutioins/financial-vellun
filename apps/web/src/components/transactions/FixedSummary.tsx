@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Amount, SectionHeading } from '@/components/dashboard/home-ledger';
 import { TopCategories } from '@/components/dashboard/TopCategories';
-import { type CategoryShare } from '@/components/transactions/CategoryDonut';
+import type { CategoryShare } from '@/components/transactions/category-share';
 import { apiClient } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
 

@@ -8,6 +8,7 @@ import {
   useStoryRefs,
   type StoryChapter,
 } from '../scroll-story';
+import { SCROLL_SECTION_ROOT_MARGIN, prefersLiteScenes, whenSceneWanted } from '../scene-gate';
 import { container } from '../styles';
 import { CHAPTERS as SHOTS, flowPose } from './timeline';
 
@@ -115,22 +116,35 @@ export function MoneyFlow() {
       canvasEl.style.webkitMaskImage = mask;
     };
 
-    void Promise.all([
-      import('./scene'),
-      fetch('/marca/zeloo-simbolo.svg').then((r) => r.text()),
-    ]).then(([{ createFlowStage }, svg]) => {
+    // A cena só nasce depois da carga e perto da tela (`whenSceneWanted`);
+    // até lá, e para sempre no modo leve, a seção é só o texto.
+    const load = async () => {
+      const [{ createFlowStage }, svg] = await Promise.all([
+        import('./scene'),
+        fetch('/marca/zeloo-simbolo.svg').then((r) => r.text()),
+      ]);
       if (disposed) return;
+      let created: import('./scene').FlowStage;
       try {
-        stage = createFlowStage(canvasEl, svg);
+        created = createFlowStage(canvasEl, svg);
       } catch {
         return; // Sem WebGL: fica só o texto.
       }
+      await created.warm();
+      if (disposed) {
+        created.dispose();
+        return;
+      }
+      stage = created;
       canvasEl.dataset.ready = '';
       size();
       readScroll();
       p = target;
       stage.render(p, time);
-    });
+    };
+    const cancelLoad = prefersLiteScenes()
+      ? () => {}
+      : whenSceneWanted(section, () => void load(), SCROLL_SECTION_ROOT_MARGIN);
 
     const observer = new IntersectionObserver(([entry]) =>
       entry.isIntersecting ? start() : stop(),
@@ -144,6 +158,7 @@ export function MoneyFlow() {
 
     return () => {
       disposed = true;
+      cancelLoad();
       stop();
       observer.disconnect();
       resizer.disconnect();

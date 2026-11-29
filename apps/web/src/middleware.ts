@@ -7,3 +7,9 @@ import { NextResponse } from 'next/server';
 export function middleware() {
   return NextResponse.next();
 }
+
+// Só as rotas do app: sem `matcher` ele rodava em toda requisição, inclusive
+// nos arquivos de `/_next/static` e nas páginas públicas (plano 019, item 1.6).
+export const config = {
+  matcher: ['/app/:path*'],
+};

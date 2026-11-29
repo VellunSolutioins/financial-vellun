@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js';
+import { sceneAntialias, scenePixelRatio } from '../scene-gate';
 import { COIN_SOURCE, EASE, END, HERO_LAUNCH, pose, type Pose } from './timeline';
 
 /**
@@ -365,6 +366,8 @@ export interface Stage {
   render(time: number, pointer?: Pointer): void;
   /** `fill`: fração do canvas que a cena ocupa (1 = o quadro todo). */
   resize(width: number, height: number, fill?: number): void;
+  /** Compila os shaders sem travar a página (antes do primeiro `render`). */
+  warm(): Promise<void>;
   dispose(): void;
 }
 
@@ -372,11 +375,11 @@ export interface Stage {
 export function createStage(canvasEl: HTMLCanvasElement, svg: string): Stage {
   const renderer = new THREE.WebGLRenderer({
     canvas: canvasEl,
-    antialias: true,
+    antialias: sceneAntialias(),
     alpha: true,
     powerPreference: 'high-performance',
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(scenePixelRatio());
   renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 0.95;
@@ -637,5 +640,13 @@ export function createStage(canvasEl: HTMLCanvasElement, svg: string): Stage {
     renderer.dispose();
   }
 
-  return { render, resize, dispose };
+  // Com KHR_parallel_shader_compile, o driver compila em paralelo e a página
+  // segue respondendo; sem a extensão, o resultado é o mesmo de antes.
+  const warm = () =>
+    renderer.compileAsync(scene, camera).then(
+      () => undefined,
+      () => undefined,
+    );
+
+  return { render, resize, warm, dispose };
 }

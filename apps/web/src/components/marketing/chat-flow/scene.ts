@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { sceneAntialias, scenePixelRatio } from '../scene-gate';
 import { SCREEN_H, SCREEN_W, createChatCanvas, drawReceipt } from './chat-canvas';
 import { finale, receiptLift } from './timeline';
 
@@ -39,6 +40,8 @@ function shapePlane(w: number, h: number, r: number) {
 export interface ChatStage {
   render(p: number, time: number): void;
   resize(width: number, height: number): void;
+  /** Compila os shaders sem travar a página (antes do primeiro `render`). */
+  warm(): Promise<void>;
   dispose(): void;
 }
 
@@ -47,8 +50,12 @@ export function createChatStage(
   svg: string,
   fontFamily: string,
 ): ChatStage {
-  const renderer = new THREE.WebGLRenderer({ canvas: canvasEl, antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  const renderer = new THREE.WebGLRenderer({
+    canvas: canvasEl,
+    antialias: sceneAntialias(),
+    alpha: true,
+  });
+  renderer.setPixelRatio(scenePixelRatio());
   renderer.setClearColor(0x000000, 0);
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -236,5 +243,11 @@ export function createChatStage(
     renderer.dispose();
   }
 
-  return { render, resize, dispose };
+  const warm = () =>
+    renderer.compileAsync(scene, camera).then(
+      () => undefined,
+      () => undefined,
+    );
+
+  return { render, resize, warm, dispose };
 }
