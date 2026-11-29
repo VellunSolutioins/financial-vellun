@@ -64,8 +64,16 @@ export function ResourcePeriodView({ selection, basis = 'competence' }: Props) {
 
       <div className="grid grid-cols-3 gap-2 sm:gap-4">
         {[
-          { label: 'Receitas', value: summary?.income ?? 0, tone: 'text-emerald-600 dark:text-emerald-400' },
-          { label: 'Despesas', value: summary?.expense ?? 0, tone: 'text-rose-600 dark:text-rose-400' },
+          {
+            label: 'Receitas',
+            value: summary?.income ?? 0,
+            tone: 'text-emerald-600 dark:text-emerald-400',
+          },
+          {
+            label: 'Despesas',
+            value: summary?.expense ?? 0,
+            tone: 'text-rose-600 dark:text-rose-400',
+          },
           {
             label: 'Resultado',
             value: summary?.net ?? 0,
@@ -147,7 +155,9 @@ export function ResourcePeriodView({ selection, basis = 'competence' }: Props) {
                     <span
                       className={cn(
                         'shrink-0 text-sm font-semibold',
-                        isInflow(tx) ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400',
+                        isInflow(tx)
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400',
                       )}
                     >
                       {signOf(tx)}

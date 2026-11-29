@@ -202,7 +202,9 @@ export function WhatsappVerification({
 
         {challenge.waLink ? (
           <div className="hidden flex-col items-center gap-2 md:flex">
-            <div className="rounded-lg border bg-card p-3">
+            {/* Branco nos dois temas: a câmera precisa da margem clara em volta
+                dos módulos escuros (no fundo escuro do card o código não lia). */}
+            <div className="rounded-lg border bg-white p-3">
               <QRCodeSVG value={challenge.waLink} size={176} level="M" />
             </div>
             <p className="max-w-[12rem] text-center text-xs text-muted-foreground">

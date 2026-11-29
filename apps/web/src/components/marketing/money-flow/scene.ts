@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { coinMesh, zRelief } from '../hero-wallet/scene';
-import { sceneAntialias, scenePixelRatio, sceneShadowMapSize } from '../scene-gate';
+import { isWideLayout, sceneAntialias, scenePixelRatio, sceneShadowMapSize } from '../scene-gate';
 import { flowPose } from './timeline';
 
 /**
@@ -438,7 +438,7 @@ export function createFlowStage(canvasEl: HTMLCanvasElement, svg: string): FlowS
     const textRight = Math.max(0, (w - 1200) / 2) + 32 + 480 + 32;
     const free = Math.max(0.3, (w - textRight) / w);
     // Mesmo corte do CSS (\`lg\`, 1024 px): texto à esquerda daqui para cima.
-    const wide = w >= 1024;
+    const wide = isWideLayout();
     // Celular: a cena cabe na altura que sobra abaixo do texto.
     const below = Math.max(h * 0.35, h - topInset);
     mobile = !wide;

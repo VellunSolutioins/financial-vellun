@@ -104,7 +104,11 @@ export function ColorPicker({
               style={{ backgroundColor: color }}
             >
               {selected && (
-                <Check className={cn('h-4 w-4', isLight(color) ? 'text-foreground' : 'text-white')} />
+                // A marca contrasta com a cor da amostra, não com o tema: em
+                // amostra clara, sempre escura (`text-foreground` sumia no escuro).
+                <Check
+                  className={cn('h-4 w-4', isLight(color) ? 'text-slate-900' : 'text-white')}
+                />
               )}
             </button>
           );

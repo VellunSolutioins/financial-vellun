@@ -8,7 +8,13 @@ import {
   useStoryRefs,
   type StoryChapter,
 } from '../scroll-story';
-import { SCROLL_SECTION_ROOT_MARGIN, prefersLiteScenes, whenSceneWanted } from '../scene-gate';
+import {
+  SCROLL_SECTION_ROOT_MARGIN,
+  fetchText,
+  isWideLayout,
+  prefersLiteScenes,
+  whenSceneWanted,
+} from '../scene-gate';
 import { container } from '../styles';
 import { CHAPTERS as SHOTS, flowPose } from './timeline';
 
@@ -99,7 +105,7 @@ export function MoneyFlow() {
       // Celular: a cena vai para baixo do texto mais alto das etapas (todos
       // ocupam o mesmo lugar, só um aparece por vez).
       let inset = 0;
-      if (window.innerWidth < 1024) {
+      if (!isWideLayout()) {
         for (const el of story.text) {
           if (el) inset = Math.max(inset, el.getBoundingClientRect().bottom - r.top);
         }
@@ -121,7 +127,7 @@ export function MoneyFlow() {
     const load = async () => {
       const [{ createFlowStage }, svg] = await Promise.all([
         import('./scene'),
-        fetch('/marca/zeloo-simbolo.svg').then((r) => r.text()),
+        fetchText('/marca/zeloo-simbolo.svg'),
       ]);
       if (disposed) return;
       let created: import('./scene').FlowStage;
@@ -144,7 +150,11 @@ export function MoneyFlow() {
     };
     const cancelLoad = prefersLiteScenes()
       ? () => {}
-      : whenSceneWanted(section, () => void load(), SCROLL_SECTION_ROOT_MARGIN);
+      : whenSceneWanted(
+          section,
+          () => void load().catch(() => undefined), // Falhou: fica só o texto.
+          SCROLL_SECTION_ROOT_MARGIN,
+        );
 
     const observer = new IntersectionObserver(([entry]) =>
       entry.isIntersecting ? start() : stop(),

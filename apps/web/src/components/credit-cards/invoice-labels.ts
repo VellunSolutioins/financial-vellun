@@ -33,8 +33,16 @@ export function invoiceStatus(invoice: CardInvoice): InvoiceStatus {
   const due = shortDate(invoice.dueDate);
   if (invoice.isOpening && invoice.remaining > 0) {
     return invoice.isOverdue
-      ? { label: 'Vencida', detail: `venceu em ${due}`, className: 'bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-300' }
-      : { label: 'Fechada', detail: `vence em ${due}`, className: 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300' };
+      ? {
+          label: 'Vencida',
+          detail: `venceu em ${due}`,
+          className: 'bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-300',
+        }
+      : {
+          label: 'Fechada',
+          detail: `vence em ${due}`,
+          className: 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300',
+        };
   }
   if (invoice.isFuture) {
     return invoice.remaining === 0 && invoice.total > 0
@@ -50,7 +58,11 @@ export function invoiceStatus(invoice: CardInvoice): InvoiceStatus {
         };
   }
   if (invoice.isOverdue) {
-    return { label: 'Vencida', detail: `venceu em ${due}`, className: 'bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-300' };
+    return {
+      label: 'Vencida',
+      detail: `venceu em ${due}`,
+      className: 'bg-rose-100 dark:bg-rose-900/40 text-rose-800 dark:text-rose-300',
+    };
   }
   if (invoice.state === 'open') {
     // Paga antes do fechamento (docs/adrs/0021): continua aberta, e o que

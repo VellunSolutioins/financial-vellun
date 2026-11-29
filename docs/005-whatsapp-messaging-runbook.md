@@ -278,14 +278,14 @@ dashboard; o `/metrics.json` que o script lê só tem média.
 
 **Custo por mensagem** — o que multiplica quando a carga multiplica:
 
-| Recurso                  | Por mensagem                                              | Onde conferir                                     |
-| ------------------------ | --------------------------------------------------------- | ------------------------------------------------- |
-| Operações no Redis       | ~8: buffer, lock (acquire/extend/release), dedupe, estado | `redis_commands_processed_total`                  |
-| Chamadas à API principal | 3–5: contato, assinatura, categorias, contas, lançamento  | `vellun_agent_internal_api_*_seconds_count`       |
+| Recurso                  | Por mensagem                                              | Onde conferir                                         |
+| ------------------------ | --------------------------------------------------------- | ----------------------------------------------------- |
+| Operações no Redis       | ~8: buffer, lock (acquire/extend/release), dedupe, estado | `redis_commands_processed_total`                      |
+| Chamadas à API principal | 3–5: contato, assinatura, categorias, contas, lançamento  | `vellun_agent_internal_api_*_seconds_count`           |
 | Queries no Postgres      | as das chamadas acima, todas pelo pool da API             | `pg_stat_statements`, `docs/012-connection-budget.md` |
-| Chamadas à OpenAI        | 1 por mensagem de texto; +1 para áudio; +1 para imagem    | `vellun_agent_llm_latency_seconds_count`          |
-| Publicações no broker    | 3: inbound, processing, outbound                          | `vellun_agent_publish_confirmed_total`            |
-| Chamadas à Meta          | 1 por resposta entregue                                   | `vellun_agent_outbound_sent_total`                |
+| Chamadas à OpenAI        | 1 por mensagem de texto; +1 para áudio; +1 para imagem    | `vellun_agent_llm_latency_seconds_count`              |
+| Publicações no broker    | 3: inbound, processing, outbound                          | `vellun_agent_publish_confirmed_total`                |
+| Chamadas à Meta          | 1 por resposta entregue                                   | `vellun_agent_outbound_sent_total`                    |
 
 A linha das categorias e contas é a que se paga primeiro: elas são buscadas
 duas vezes por job (contexto do LLM e resolução do lançamento). A memo por job
@@ -683,10 +683,10 @@ não aparece como erro para o usuário: ele só nota que o agente pergunta mais 
 entende menos. Comprovante e áudio não têm fallback e respondem pedindo para
 digitar.
 
-| Alerta                        | Contadores                       | Significa                                             |
-| ----------------------------- | -------------------------------- | ----------------------------------------------------- |
-| `ChaveDoProvedorDeIARecusada` | `llm_auth_failed`                | A OpenAI recusou a chave (401/403)                    |
-| `LlmCaindoNoFallback`         | `llm_fallback` e `llm_success`   | Mais de 20% das mensagens sem o LLM por 15 minutos    |
+| Alerta                        | Contadores                     | Significa                                          |
+| ----------------------------- | ------------------------------ | -------------------------------------------------- |
+| `ChaveDoProvedorDeIARecusada` | `llm_auth_failed`              | A OpenAI recusou a chave (401/403)                 |
+| `LlmCaindoNoFallback`         | `llm_fallback` e `llm_success` | Mais de 20% das mensagens sem o LLM por 15 minutos |
 
 **Chave recusada.** Não se resolve sozinha.
 
@@ -714,11 +714,11 @@ digitar.
 As ações além de criar lançamento ([ADR 0024](adrs/0024-agente-age-sobre-lancamentos-existentes.md))
 entram desligadas e são ligadas em `/ops/funcionalidades`:
 
-| Flag                | O que o agente passa a fazer                                   |
-| ------------------- | -------------------------------------------------------------- |
-| `whatsapp_summary`  | Resumo, saldo, "quanto gastei?", contas a pagar                |
-| `whatsapp_payments` | Dar baixa em conta ou receita em aberto e pagar fatura         |
-| `whatsapp_edit`     | Corrigir ou excluir um lançamento dos últimos 30 dias          |
+| Flag                | O que o agente passa a fazer                           |
+| ------------------- | ------------------------------------------------------ |
+| `whatsapp_summary`  | Resumo, saldo, "quanto gastei?", contas a pagar        |
+| `whatsapp_payments` | Dar baixa em conta ou receita em aberto e pagar fatura |
+| `whatsapp_edit`     | Corrigir ou excluir um lançamento dos últimos 30 dias  |
 
 Com a flag desligada, a rota interna responde `403 FEATURE_DISABLED` e o agente
 manda o usuário para o app. A ajuda ("ajuda", "menu") só mostra as ações ligadas.

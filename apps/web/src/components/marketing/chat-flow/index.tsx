@@ -8,7 +8,13 @@ import {
   useStoryRefs,
   type StoryChapter,
 } from '../scroll-story';
-import { SCROLL_SECTION_ROOT_MARGIN, prefersLiteScenes, whenSceneWanted } from '../scene-gate';
+import {
+  SCROLL_SECTION_ROOT_MARGIN,
+  fetchText,
+  isWideLayout,
+  prefersLiteScenes,
+  whenSceneWanted,
+} from '../scene-gate';
 import { container } from '../styles';
 import { CHAPTER_SPANS, chapterOpacity } from './timeline';
 
@@ -98,9 +104,12 @@ export function ChatFlow() {
     };
     // No celular, texto e celular se alternam (ver `alternate`); no desktop,
     // o texto fica ao lado da cena o tempo todo.
-    const mobile = () => window.innerWidth < 1024;
+    const mobile = () => !isWideLayout();
     const paint = () => {
-      if (mobile()) {
+      // A alternância só existe com a cena: sem ela (modo leve, sem WebGL,
+      // falha ao carregar ou ainda carregando), o texto de cada etapa fica
+      // inteiro, em vez de sumir para dar lugar a um celular que não vem.
+      if (mobile() && stage) {
         const a = alternate(p);
         paintStory(story, p, a.text, CHAPTER_SPANS);
         canvasEl.style.opacity = String(a.scene);
@@ -142,7 +151,7 @@ export function ChatFlow() {
     const load = async () => {
       const [{ createChatStage }, svg] = await Promise.all([
         import('./scene'),
-        fetch('/marca/zeloo-simbolo.svg').then((r) => r.text()),
+        fetchText('/marca/zeloo-simbolo.svg'),
         // A tela do celular usa a fonte do site: espera ela carregar.
         document.fonts.ready,
       ]);
@@ -167,7 +176,11 @@ export function ChatFlow() {
     };
     const cancelLoad = prefersLiteScenes()
       ? () => {}
-      : whenSceneWanted(section, () => void load(), SCROLL_SECTION_ROOT_MARGIN);
+      : whenSceneWanted(
+          section,
+          () => void load().catch(() => undefined), // Falhou: fica só o texto.
+          SCROLL_SECTION_ROOT_MARGIN,
+        );
 
     const observer = new IntersectionObserver(([entry]) =>
       entry.isIntersecting ? start() : stop(),

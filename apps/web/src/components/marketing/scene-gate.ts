@@ -68,6 +68,13 @@ export function whenSceneWanted(
   };
 }
 
+/** Texto de um arquivo estático; resposta de erro (404, 500) vira falha, não um SVG vazio. */
+export async function fetchText(url: string): Promise<string> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  return res.text();
+}
+
 interface NetworkInformationLike {
   saveData?: boolean;
 }
@@ -84,6 +91,16 @@ export function prefersLiteScenes(): boolean {
   };
   if (nav.connection?.saveData) return true;
   return nav.deviceMemory !== undefined && nav.deviceMemory <= 2;
+}
+
+/**
+ * Layout de desktop (`lg` do Tailwind, 1024 px). Pela media query, como o CSS
+ * — e não pela largura do canvas: com barra de rolagem (Windows), o canvas tem
+ * ~17 px a menos que a janela, e entre 1024 e ~1040 px a cena escolhia o
+ * layout de celular enquanto o texto já estava no de desktop.
+ */
+export function isWideLayout(): boolean {
+  return window.matchMedia('(min-width: 1024px)').matches;
 }
 
 /** Tela de toque (celular/tablet): onde a GPU costuma ser mais modesta. */

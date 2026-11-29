@@ -93,7 +93,17 @@ export function FixedSummary({ version }: Props) {
           />
         </div>
         <p className="mt-4 text-[15px] leading-relaxed text-muted-foreground sm:text-base">
-          {hasIncome ? (
+          {hasIncome && summary && summary.committed > summary.income ? (
+            // Fixos acima da receita fixa: "de cada R$ 100, R$ 150 têm destino"
+            // não faz sentido; diz quanto falta em reais.
+            <>
+              Seus fixos passam da receita fixa em{' '}
+              <em className="text-emphasis text-rose-600 dark:text-rose-400">
+                {formatCurrency(summary.committed - summary.income)}
+              </em>{' '}
+              por mês.
+            </>
+          ) : hasIncome ? (
             <>
               De cada R$ 100 da sua receita fixa,{' '}
               <em className="text-emphasis">

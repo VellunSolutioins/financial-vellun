@@ -131,20 +131,22 @@ function dayLabel(day: string) {
   return `${weekday}, ${date.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`;
 }
 
-/** Agrupa os lançamentos (já ordenados) por dia, com o total líquido de cada dia. */
-function groupByDay(items: Transaction[]) {
-  const groups: { day: string; label: string; total: number; items: Transaction[] }[] = [];
+/**
+ * Agrupa os lançamentos (já ordenados) por dia. O total de cada dia vem da API
+ * (`dayTotals`) e soma o dia inteiro, não só a página: somar aqui dava um
+ * total parcial quando o dia continuava na página seguinte. Sem o total da
+ * API, o dia fica sem total em vez de mostrar um número errado.
+ */
+function groupByDay(items: Transaction[], dayTotals: Record<string, number>) {
+  const groups: { day: string; label: string; total: number | null; items: Transaction[] }[] = [];
   for (const tx of items) {
     const day = tx.transactionDate.slice(0, 10);
     let group = groups[groups.length - 1];
     if (!group || group.day !== day) {
-      group = { day, label: dayLabel(day), total: 0, items: [] };
+      group = { day, label: dayLabel(day), total: dayTotals[day] ?? null, items: [] };
       groups.push(group);
     }
     group.items.push(tx);
-    if (tx.status !== 'cancelled' && tx.type !== 'transfer') {
-      group.total += (isInflow(tx) ? 1 : -1) * Number(tx.amount);
-    }
   }
   return groups;
 }
@@ -180,11 +182,12 @@ function TransactionRow({
     .filter(Boolean)
     .join(' · ');
   const initial = (tx.category?.name ?? tx.description).trim().charAt(0).toUpperCase();
+  // A linha inteira abre o lançamento: o botão da descrição se estica sobre
+  // ela (`after:inset-0`), e a ação de pagar/receber fica por cima (`z-10`).
+  // Assim teclado e leitor de tela chegam ao lançamento sem um botão dentro
+  // do outro.
   return (
-    <li
-      onClick={onOpen}
-      className="flex cursor-pointer items-center gap-3 py-3 transition-colors hover:bg-muted/40 active:bg-muted/40"
-    >
+    <li className="relative flex items-center gap-3 py-3 transition-colors focus-within:bg-muted/40 hover:bg-muted/40 active:bg-muted/40">
       <span
         aria-hidden
         className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-semibold text-muted-foreground"
@@ -192,7 +195,16 @@ function TransactionRow({
         {tx.type === 'transfer' ? <ArrowLeftRight className="h-4 w-4" /> : initial}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold">{tx.description}</p>
+        <p className="truncate text-sm font-semibold">
+          <button
+            type="button"
+            onClick={onOpen}
+            aria-label={`Abrir ${tx.description}, ${signOf(tx)}${formatCurrency(Number(tx.amount))}`}
+            className="text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring"
+          >
+            {tx.description}
+          </button>
+        </p>
         <p className="truncate text-xs text-muted-foreground">{details || '—'}</p>
         {settlement && (
           <Badge variant={settlement.tone} className="mt-1 px-1.5 py-0 text-[10px]">
@@ -205,7 +217,7 @@ function TransactionRow({
           {signOf(tx)}
           {formatCurrency(Number(tx.amount))}
         </span>
-        {action}
+        {action && <div className="relative z-10">{action}</div>}
       </div>
     </li>
   );
@@ -227,7 +239,8 @@ function TransacoesContent() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | undefined>();
   const [viewingTx, setViewingTx] = useState<Transaction | undefined>();
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  // `null` até a pessoa tocar no botão: aí o painel segue os filtros ativos.
+  const [filtersOpen, setFiltersOpen] = useState<boolean | null>(null);
   const [refundingTx, setRefundingTx] = useState<Transaction | undefined>();
   // Parcela de compra parcelada: a exclusão pergunta o escopo (parcela, futuras, compra).
   const [deletingParcel, setDeletingParcel] = useState<Transaction | undefined>();
@@ -285,7 +298,7 @@ function TransacoesContent() {
     order,
   };
 
-  const { data, meta, loading, refreshing, error, refetch } = useTransactions(filters);
+  const { data, meta, dayTotals, loading, refreshing, error, refetch } = useTransactions(filters);
   const { data: totals, refetch: refetchTotals } = useTransactionSummary(baseFilters);
 
   // A primeira página da outra aba fica pronta antes do toque: trocar é instantâneo.
@@ -448,8 +461,10 @@ function TransacoesContent() {
     filters.settlement,
     order !== defaultOrder ? order : '',
   ].filter(Boolean).length;
-  const filtersVisible = filtersOpen || activeFilters > 0;
-  const groups = groupByDay(data);
+  // Abre sozinho quando há filtro ativo (ex.: link com filtro), mas o botão
+  // sempre consegue fechar: antes, com filtro ativo, ele não fazia nada.
+  const filtersVisible = filtersOpen ?? activeFilters > 0;
+  const groups = groupByDay(data, dayTotals);
 
   return (
     <div className="space-y-6">
@@ -623,7 +638,7 @@ function TransacoesContent() {
             className="rounded-full"
             aria-expanded={filtersVisible}
             aria-controls="tx-filtros"
-            onClick={() => setFiltersOpen((v) => !v)}
+            onClick={() => setFiltersOpen(!filtersVisible)}
           >
             <SlidersHorizontal className="h-4 w-4" />
             Buscar e filtrar
@@ -735,10 +750,15 @@ function TransacoesContent() {
                   <h2 className="font-mono text-xs lowercase tracking-wide text-muted-foreground">
                     <span className="text-primary">{group.label}</span>
                   </h2>
-                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
-                    {group.total > 0 ? '+' : group.total < 0 ? '−' : ''}
-                    {formatCurrency(Math.abs(group.total))}
-                  </span>
+                  {group.total !== null && (
+                    <span
+                      className="font-mono text-xs tabular-nums text-muted-foreground"
+                      title="Total do dia inteiro, inclusive o que estiver em outras páginas"
+                    >
+                      {group.total > 0 ? '+' : group.total < 0 ? '−' : ''}
+                      {formatCurrency(Math.abs(group.total))}
+                    </span>
+                  )}
                 </div>
                 <ul className="divide-y divide-border border-y border-border">
                   {group.items.map((tx) => (

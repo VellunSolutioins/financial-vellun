@@ -619,7 +619,10 @@ export function InvoicesView() {
                         <tbody className="divide-y divide-border">
                           {pageRows.map((row) =>
                             row.kind === 'payment' ? (
-                              <tr key={row.key} className="bg-emerald-50/40 hover:bg-emerald-50 dark:hover:bg-emerald-950/40">
+                              <tr
+                                key={row.key}
+                                className="bg-emerald-50/40 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                              >
                                 <td className="whitespace-nowrap p-3 text-muted-foreground">
                                   {formatDateBR(row.payment.paymentDate)}
                                 </td>

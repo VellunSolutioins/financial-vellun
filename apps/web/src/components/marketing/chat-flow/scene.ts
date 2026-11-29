@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { sceneAntialias, scenePixelRatio } from '../scene-gate';
+import { isWideLayout, sceneAntialias, scenePixelRatio } from '../scene-gate';
 import { SCREEN_H, SCREEN_W, createChatCanvas, drawReceipt } from './chat-canvas';
 import { finale, receiptLift } from './timeline';
 
@@ -218,7 +218,7 @@ export function createChatStage(
     camera.aspect = w / h;
     // Mesmo corte do CSS (`lg`): no desktop o celular fica à esquerda e o texto
     // à direita; no celular, o texto vai em cima e o aparelho desce.
-    wide = w >= 1024;
+    wide = isWideLayout();
     // No celular o texto e o aparelho se alternam: o aparelho fica no meio.
     // (um pouco abaixo do meio, para não encostar no rótulo e na barra do topo).
     if (wide) camera.setViewOffset(w, h, w * 0.2, 0, w, h);

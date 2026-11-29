@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { prefersLiteScenes, whenSceneWanted } from '../scene-gate';
+import { fetchText, isWideLayout, prefersLiteScenes, whenSceneWanted } from '../scene-gate';
 import { END } from './timeline';
 
 /**
@@ -23,10 +23,14 @@ const START_AT = 1.3;
  */
 let assets: Promise<[typeof import('./scene'), string]> | undefined;
 function loadAssets() {
-  assets ??= Promise.all([
-    import('./scene'),
-    fetch('/marca/zeloo-simbolo.svg').then((r) => r.text()),
-  ]);
+  assets ??= Promise.all([import('./scene'), fetchText('/marca/zeloo-simbolo.svg')]).catch(
+    (err: unknown) => {
+      // Falha (rede, deploy novo sem o chunk antigo): não guarda a promessa
+      // rejeitada, para a próxima visita à home tentar de novo.
+      assets = undefined;
+      throw err;
+    },
+  );
   return assets;
 }
 
@@ -91,7 +95,7 @@ export function HeroWallet({ still, className }: { still?: number; className?: s
         if (width === 0 || height === 0) return;
         // No lg o canvas tem 1,6× a caixa da figura (folga para a carteira
         // aberta não ser cortada); a cena ocupa o mesmo que antes (1,25×).
-        stage.resize(width, height, window.innerWidth >= 1024 ? 1.25 / 1.6 : 1);
+        stage.resize(width, height, isWideLayout() ? 1.25 / 1.6 : 1);
         draw();
       };
       const tick = (now: number) => {
@@ -164,7 +168,12 @@ export function HeroWallet({ still, className }: { still?: number; className?: s
     };
 
     // Pela caixa da figura: no lg o canvas transborda para cima da coluna do texto.
-    const cancelLoad = whenSceneWanted(canvasEl.parentElement ?? canvasEl, () => void start());
+    // Qualquer falha ao carregar a cena: fica o pôster, nunca a figura vazia.
+    const cancelLoad = whenSceneWanted(canvasEl.parentElement ?? canvasEl, () => {
+      start().catch(() => {
+        if (!disposed) setPoster(true);
+      });
+    });
 
     return () => {
       disposed = true;

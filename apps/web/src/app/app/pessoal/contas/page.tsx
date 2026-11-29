@@ -240,7 +240,8 @@ export default function ContasPage() {
                   variant="ghost"
                   className={cn(
                     'mt-2 h-8 px-2 text-xs',
-                    acc.id === preferredAccountId && 'font-medium text-amber-600 dark:text-amber-400',
+                    acc.id === preferredAccountId &&
+                      'font-medium text-amber-600 dark:text-amber-400',
                   )}
                   title={
                     acc.id === preferredAccountId

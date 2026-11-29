@@ -41,11 +41,7 @@ export function ZelooLogoThemed({ className, alt = 'Zeloo', priority }: LogoProp
         priority={priority}
         className={cn('h-7 w-auto dark:hidden', className)}
       />
-      <Image
-        {...LOGO_WHITE}
-        alt={alt}
-        className={cn('hidden h-7 w-auto dark:block', className)}
-      />
+      <Image {...LOGO_WHITE} alt={alt} className={cn('hidden h-7 w-auto dark:block', className)} />
     </>
   );
 }
