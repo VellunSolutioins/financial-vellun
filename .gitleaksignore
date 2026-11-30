@@ -1,0 +1,10 @@
+# Achados do gitleaks conferidos e aceitos (falsos positivos). Um por linha:
+# commit:arquivo:regra:linha. Antes de incluir um novo, confirme que não é
+# segredo de verdade; se for, rotacione-o (sair do histórico não basta).
+
+# Runbook antigo: credencial padrão `guest` do RabbitMQ local (docker-compose de
+# dev). Hoje o runbook usa $RABBITMQ_USER/$RABBITMQ_PASS.
+bd32d9cf103105912a37b26b5cb82f81d370a28b:docs/whatsapp-messaging-runbook.md:curl-auth-user:350
+
+# Permissão do Claude Code para `curl` em localhost; não há credencial na linha.
+9edb916e53e0ea5c1c2b3eef92096f6d31e9a408:.claude/settings.json:curl-auth-header:40

@@ -1,29 +1,20 @@
 'use client';
-import { Suspense, useEffect, useMemo, useState } from 'react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import {
-  Wallet,
-  TrendingUp,
-  TrendingDown,
-  PiggyBank,
-  Receipt,
-  ArrowUpRight,
-  ArrowDownRight,
-  Scale,
-  CreditCard as CreditCardIcon,
-  CalendarClock,
-  ArrowLeftRight,
-} from 'lucide-react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeftRight, CalendarClock, ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { useFinancialResources } from '@/hooks/useFinancialResources';
 import { resourceQuery, useResourceFilter } from '@/hooks/useResourceFilter';
 import { ResourceFilter } from '@/components/resources/ResourceFilter';
 import { DateBasisNote } from '@/components/resources/DateBasisNote';
 import { CategoryBars } from '@/components/dashboard/CategoryBars';
+import { Amount, SectionHeading } from '@/components/dashboard/home-ledger';
+import { TopCategories } from '@/components/dashboard/TopCategories';
 import { ResourceCategoryChart } from '@/components/dashboard/ResourceCategoryChart';
+import { IncomeExpenseBarsLazy } from '@/components/dashboard/lazy-charts';
+import { useAuth } from '@/contexts/auth-context';
 import { apiClient } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
 
@@ -141,39 +132,6 @@ function monthLabelFull(ym: string) {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-/** Classifica a saúde do mês pelo resultado ÷ receitas recebidas. */
-function financialHealth(savingsRate: number, hasIncome: boolean) {
-  if (!hasIncome) {
-    return {
-      label: 'Sem dados',
-      barClass: 'bg-muted-foreground/30',
-      badgeClass: 'bg-muted text-muted-foreground',
-    };
-  }
-  if (savingsRate < 0) {
-    return { label: 'Ruim', barClass: 'bg-rose-500', badgeClass: 'bg-rose-100 text-rose-700' };
-  }
-  if (savingsRate < 10) {
-    return {
-      label: 'Regular',
-      barClass: 'bg-amber-500',
-      badgeClass: 'bg-amber-100 text-amber-700',
-    };
-  }
-  if (savingsRate < 20) {
-    return { label: 'Bom', barClass: 'bg-blue-500', badgeClass: 'bg-blue-100 text-blue-700' };
-  }
-  return {
-    label: 'Ótimo',
-    barClass: 'bg-emerald-500',
-    badgeClass: 'bg-emerald-100 text-emerald-700',
-  };
-}
-
-function tooltipCurrency(v: unknown) {
-  return typeof v === 'number' ? formatCurrency(v) : String(v);
-}
-
 function monthRange(month: string) {
   const [year, monthNumber] = month.split('-').map(Number);
   const start = `${year}-${String(monthNumber).padStart(2, '0')}-01`;
@@ -236,30 +194,6 @@ function formatDueDate(iso: string) {
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 }
 
-function pctChange(current: number, previous: number): number | null {
-  if (previous <= 0) return null;
-  return ((current - previous) / previous) * 100;
-}
-
-/** Variação de um indicador vs. o mês anterior — verde/vermelho conforme o sentido desejado. */
-function TrendBadge({ value, invert = false }: { value: number | null; invert?: boolean }) {
-  if (value === null)
-    return <span className="text-xs text-muted-foreground">sem dado anterior</span>;
-  const isPositive = invert ? value <= 0 : value >= 0;
-  const Icon = value >= 0 ? ArrowUpRight : ArrowDownRight;
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-0.5 text-xs font-medium',
-        isPositive ? 'text-emerald-600' : 'text-rose-600',
-      )}
-    >
-      <Icon className="h-3 w-3" />
-      {Math.abs(value).toFixed(0)}% vs. mês passado
-    </span>
-  );
-}
-
 export default function DashboardPage() {
   return (
     <Suspense>
@@ -268,7 +202,25 @@ export default function DashboardPage() {
   );
 }
 
+function greeting(date = new Date()) {
+  const h = date.getHours();
+  if (h < 5 || h >= 18) return 'Boa noite';
+  return h < 12 ? 'Bom dia' : 'Boa tarde';
+}
+
+/** "2026-10" → "outubro" */
+function monthName(ym: string) {
+  const [y, m] = ym.split('-').map(Number);
+  return new Intl.DateTimeFormat('pt-BR', { month: 'long', timeZone: 'UTC' }).format(
+    new Date(Date.UTC(y, m - 1, 1)),
+  );
+}
+
+/** Contas a pagar visíveis antes de "Ver todas". */
+const BILLS_PREVIEW = 3;
+
 function DashboardContent() {
+  const { user } = useAuth();
   const [data, setData] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const { data: resources } = useFinancialResources();
@@ -279,11 +231,20 @@ function DashboardContent() {
   const [selectedMonth, setSelectedMonth] = useState('');
   const [daily, setDaily] = useState<DailyBreakdown | null>(null);
   const [dailyLoading, setDailyLoading] = useState(false);
+  const [showAllBills, setShowAllBills] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
+
+  // Mês e recorte que `data` já cobre. A primeira carga vai sem período, e a
+  // API devolve o mês corrente: se o mês escolhido for esse, não há o que
+  // buscar de novo (antes, o mesmo resumo era pedido duas vezes na abertura).
+  const loadedKey = useRef<string | null>(null);
 
   useEffect(() => {
     apiClient
       .get<DashboardSummary>(`/dashboard/summary?${scopeParams}`)
       .then((d) => {
+        const currentMonth = d.monthlyComparison[d.monthlyComparison.length - 1]?.month;
+        if (currentMonth) loadedKey.current = `${currentMonth}|${scopeParams}`;
         setData(d);
         setSelectedMonth((current) => current || lastMonthWithMovement(d.monthlyComparison));
       })
@@ -295,6 +256,9 @@ function DashboardContent() {
 
   useEffect(() => {
     if (!selectedMonth) return;
+    const key = `${selectedMonth}|${scopeParams}`;
+    if (loadedKey.current === key) return;
+    loadedKey.current = key;
     const { start, end } = monthRange(selectedMonth);
     setLoading(true);
     apiClient
@@ -302,19 +266,24 @@ function DashboardContent() {
         `/dashboard/summary?period_start=${start}&period_end=${end}&${scopeParams}`,
       )
       .then(setData)
-      .catch(console.error)
+      .catch((err: unknown) => {
+        // Falhou: a próxima escolha do mesmo mês tenta de novo.
+        if (loadedKey.current === key) loadedKey.current = null;
+        console.error(err);
+      })
       .finally(() => setLoading(false));
   }, [selectedMonth, scopeParams]);
 
+  // O gráfico por dia só existe na análise completa: busca quando ela abre.
   useEffect(() => {
-    if (!selectedMonth) return;
+    if (!selectedMonth || !showDetails) return;
     setDailyLoading(true);
     apiClient
       .get<DailyBreakdown>(`/dashboard/daily?month=${selectedMonth}&${scopeParams}`)
       .then(setDaily)
       .catch(console.error)
       .finally(() => setDailyLoading(false));
-  }, [selectedMonth, scopeParams]);
+  }, [selectedMonth, scopeParams, showDetails]);
 
   const evolutionData = useMemo(
     () =>
@@ -340,101 +309,91 @@ function DashboardContent() {
     return { past: past.reverse(), future, current };
   }, [data]);
   const isFutureMonth = !!monthOptions.current && selectedMonth > monthOptions.current;
-
-  const { incomeChange, expenseChange } = useMemo(() => {
-    if (!data) return { incomeChange: null, expenseChange: null };
-    const idx = data.monthlyComparison.findIndex((m) => m.month === selectedMonth);
-    const current = data.monthlyComparison[idx];
-    const previous = idx > 0 ? data.monthlyComparison[idx - 1] : null;
-    if (!current || !previous) return { incomeChange: null, expenseChange: null };
-    return {
-      incomeChange: pctChange(current.income, previous.income),
-      expenseChange: pctChange(current.expense, previous.expense),
-    };
-  }, [data, selectedMonth]);
+  const isCurrentMonth = !!monthOptions.current && selectedMonth === monthOptions.current;
 
   if (loading && !data) return <div className="text-muted-foreground">Carregando...</div>;
-  if (!data) return <div className="text-destructive">Erro ao carregar dashboard.</div>;
+  if (!data) return <div className="text-destructive">Erro ao carregar o início.</div>;
 
-  const savingsRate = data.result.percentOfIncome ?? 0;
+  const firstName = user?.name?.trim().split(/\s+/)[0];
+  const period = isCurrentMonth ? 'neste mês' : `em ${monthName(selectedMonth)}`;
   const hasIncome = data.income.received > 0;
   const horizonLabel = formatDueDate(data.commitments.horizon);
 
   // Com o filtro só em cartões, saldo bancário não é medida daquele recurso:
-  // o primeiro número vira a dívida do cartão.
-  const firstCard =
-    data.cashBalance === null && data.cards
-      ? {
-          label: 'Dívida no cartão',
-          value: data.cards.totalDebt,
-          icon: CreditCardIcon,
-          tone: 'text-violet-600 bg-violet-50',
-          hint: (
-            <span className="text-xs text-muted-foreground">
-              efetiva hoje, depois de pagamentos e créditos
-            </span>
-          ),
-        }
-      : {
-          label: 'Saldo atual em contas',
-          value: data.cashBalance ?? 0,
-          icon: Wallet,
-          tone: 'text-blue-600 bg-blue-50',
-          hint: (
-            <span className="text-xs text-muted-foreground">
-              hoje · sem investimentos nem cartões
-            </span>
-          ),
-        };
+  // o número principal vira a dívida do cartão.
+  const cardOnly = data.cashBalance === null && !!data.cards;
+  const heroLabel = cardOnly ? 'Você deve no cartão' : 'Você tem hoje nas contas';
+  const heroValue = cardOnly ? (data.cards?.totalDebt ?? 0) : (data.cashBalance ?? 0);
 
-  const cards = [
-    firstCard,
-    {
-      label: 'Receitas recebidas',
-      value: data.income.received,
-      icon: TrendingUp,
-      tone: 'text-emerald-600 bg-emerald-50',
-      hint: (
-        <div className="space-y-0.5">
-          <TrendBadge value={incomeChange} />
-          {data.income.pending > 0 && (
-            <p className="text-xs text-muted-foreground">
-              a receber: {formatCurrency(data.income.pending)}
-            </p>
-          )}
-        </div>
-      ),
-    },
-    {
-      label: 'Gastos do mês',
-      value: data.spending.realized,
-      icon: TrendingDown,
-      tone: 'text-rose-600 bg-rose-50',
-      hint: (
-        <div className="space-y-0.5">
-          <TrendBadge value={expenseChange} invert />
-          {data.spending.forecast > 0 && (
-            <p className="text-xs text-muted-foreground">
-              previstos: {formatCurrency(data.spending.forecast)}
-            </p>
-          )}
-        </div>
-      ),
-    },
-    {
-      label: 'Resultado do período',
-      value: data.result.value,
-      icon: PiggyBank,
-      tone: 'text-violet-600 bg-violet-50',
-      hint: (
-        <span className="text-xs text-muted-foreground">
-          {hasIncome
-            ? `${savingsRate.toFixed(0)}% das receitas recebidas`
-            : 'recebidas − gastos do mês; sem receita recebida'}
-        </span>
-      ),
-    },
-  ];
+  // O mês em três partes do que entrou: o que já saiu (vermelho), o que ainda
+  // vai sair (laranja: contas e gastos previstos no mês que não foram pagos)
+  // e o que está livre de verdade (verde). "Já saiu" e "a pagar" não se
+  // sobrepõem: o previsto é justamente o que ainda não é realizado.
+  const monthIn = isFutureMonth ? data.income.pending : data.income.received;
+  const monthOut = isFutureMonth ? 0 : data.spending.realized;
+  // No mês corrente, o laranja também leva as próximas contas comuns em aberto
+  // de fora do mês (as vencidas de antes e as do mês seguinte, uma por série,
+  // como na lista "Próximas contas"). As de dentro do mês já estão no previsto,
+  // e a fatura do cartão fica de fora: as compras dela já contam em "já saiu".
+  const range = monthRange(selectedMonth);
+  const nextDue = isCurrentMonth
+    ? data.upcomingBills
+        .filter((b) => {
+          if (b.kind !== 'transaction') return false;
+          const day = b.transactionDate.slice(0, 10);
+          return day < range.start || day > range.end;
+        })
+        .reduce((sum, b) => sum + b.remaining, 0)
+    : 0;
+  const monthDue = data.spending.forecast + nextDue;
+  const monthFree = monthIn - monthOut - monthDue;
+  // A barra tem como base o que entrou; se os gastos passam disso, a base vira
+  // o total de gastos e o verde some.
+  const barBase = Math.max(monthIn, monthOut + monthDue);
+  const share = (v: number) => (barBase > 0 ? (v / barBase) * 100 : 0);
+  const outShare = share(monthOut);
+  const dueShare = share(monthDue);
+  const freeShare = Math.max(0, share(monthFree));
+
+  // Uma frase que diz o que o mês significa, na mesma conta da barra: o que
+  // está livre depois do que já saiu e do que ainda vai sair.
+  const freeRate = monthIn > 0 ? (monthFree / monthIn) * 100 : 0;
+  const counted = monthDue > 0 ? ' e o que falta pagar' : '';
+  let heroSentence: React.ReactNode;
+  if (isFutureMonth) {
+    heroSentence = (
+      <>
+        Previsto para {monthName(selectedMonth)}: entram{' '}
+        <em className="text-emphasis">{formatCurrency(data.income.pending)}</em> e saem{' '}
+        <em className="text-emphasis">{formatCurrency(data.spending.forecast)}</em>.
+      </>
+    );
+  } else if (!hasIncome) {
+    heroSentence = <>Ainda não entrou dinheiro {period}.</>;
+  } else if (monthFree < 0) {
+    heroSentence = (
+      <>
+        Considerando as contas pagas{counted}, esse mês faltará{' '}
+        <em className="text-emphasis text-rose-600 dark:text-rose-400">
+          {formatCurrency(Math.abs(monthFree))}
+        </em>
+        .
+      </>
+    );
+  } else {
+    const verdict =
+      freeRate >= 20 ? 'ótimo resultado' : freeRate >= 10 ? 'isso é bom' : 'dá para melhorar';
+    heroSentence = (
+      <>
+        De cada R$ 100 que entraram {period},{' '}
+        <em className="text-emphasis">R$ {Math.round(freeRate)} estão livres</em>
+        {monthDue > 0 ? ' depois das contas a pagar' : ''} — {verdict}.
+      </>
+    );
+  }
+
+  const bills = data.upcomingBills;
+  const visibleBills = showAllBills ? bills : bills.slice(0, BILLS_PREVIEW);
 
   // Gasto fixo é sempre previsão, mas para quem lê é conta: entra em "contas".
   const overdueBills = data.commitments.overdueBills + data.commitments.overdueForecast;
@@ -455,404 +414,491 @@ function DashboardContent() {
       .filter((c) => !filterActive || selection.cardIds.includes(c.id))
       .map((c) => ({ id: c.id, name: c.name, archived: !c.isActive })) ?? null;
 
-  const health = financialHealth(savingsRate, hasIncome);
-  const healthBarWidth = Math.max(0, Math.min(100, ((savingsRate + 20) / 60) * 100));
-
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div className="space-y-5 sm:space-y-6">
+      {/* Cabeçalho: saudação, mês e filtro de contas/cartões */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold sm:text-2xl">Dashboard</h1>
-          <p className="text-sm text-muted-foreground">
-            O que entrou, o que foi gasto e o que ainda vence.
-          </p>
-        </div>
+        <h1 className="text-lg text-muted-foreground sm:text-xl">
+          {greeting()}
+          {firstName && (
+            <>
+              , <span className="font-bold text-foreground">{firstName}</span>
+            </>
+          )}
+        </h1>
         <div className="flex flex-wrap items-center gap-2">
           <ResourceFilter resources={resources} value={selection} onChange={setSelection} />
           <Select
+            aria-label="Mês"
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
-            className="h-9 w-auto text-sm"
+            className="h-9 w-auto rounded-full text-sm"
           >
             <MonthOptions past={monthOptions.past} future={monthOptions.future} />
           </Select>
         </div>
       </div>
-      <DateBasisNote variant="spending" />
-      {isFutureMonth && (
-        <p className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
-          Mês futuro: nada foi realizado ainda. Veja os valores previstos em cada indicador; o saldo
-          em contas é o de hoje.
-        </p>
-      )}
 
-      {/* Cards de totais */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        {cards.map((card) => (
-          <Card key={card.label} className="rounded-2xl">
-            <CardContent className="space-y-2 p-4 sm:p-5">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-muted-foreground sm:text-sm">{card.label}</p>
-                <span
-                  className={cn('flex h-8 w-8 items-center justify-center rounded-full', card.tone)}
+      {/* O número principal: o saldo de hoje, num card com brilho suave */}
+      <section
+        aria-label="Saldo"
+        className="bg-glow-page relative overflow-hidden rounded-3xl border border-border p-6 shadow-sm sm:p-8"
+      >
+        <p className="relative font-mono text-xs lowercase tracking-wide text-muted-foreground">
+          <span className="text-primary">hoje</span> ·{' '}
+          {cardOnly ? 'dívida no cartão' : 'nas contas'}
+        </p>
+        {/* Saldo e, ao lado, o que está investido (quebra para baixo no celular). */}
+        <div className="relative mt-2 flex flex-wrap items-baseline gap-x-6 gap-y-1">
+          <Amount
+            value={heroValue}
+            animate
+            className="text-5xl font-bold tracking-tight sm:text-6xl"
+          />
+          {!cardOnly && data.investmentsBalance > 0 && (
+            <p className="font-mono text-xs text-muted-foreground">
+              + {formatCurrency(data.investmentsBalance)} investidos
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* O mês: a frase, os três valores e a barra (já saiu, a pagar, livre) */}
+      <section aria-labelledby="dash-mes" className="space-y-4 px-4 pt-4">
+        <SectionHeading
+          id="dash-mes"
+          // Mês corrente: "até agora"; meses passados: o nome do mês; futuros: "previsto".
+          title={isCurrentMonth || isFutureMonth ? 'Resumo do mês' : 'Resumo do mês de'}
+          emphasis={
+            isFutureMonth ? 'previsto' : isCurrentMonth ? 'até agora' : monthName(selectedMonth)
+          }
+        />
+        <div className="grid grid-cols-3 gap-3 sm:gap-4">
+          {[
+            { label: 'Entrou', value: monthIn, dot: null, note: null },
+            { label: 'Já saiu', value: monthOut, dot: 'bg-rose-500', note: null },
+            {
+              label: 'A pagar',
+              value: monthDue,
+              dot: 'bg-orange-500',
+              note: nextDue > 0 ? 'com as próximas contas' : null,
+            },
+          ].map((item) => (
+            <div key={item.label} className="min-w-0 space-y-0.5">
+              <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                {item.dot && <span className={cn('h-2 w-2 rounded-full', item.dot)} aria-hidden />}
+                {item.label}
+              </p>
+              <Amount value={item.value} className="text-xl font-bold sm:text-3xl" />
+              {item.note && (
+                <p className="font-mono text-[11px] lowercase text-muted-foreground">{item.note}</p>
+              )}
+            </div>
+          ))}
+        </div>
+        <div>
+          <div
+            className="flex h-3 overflow-hidden rounded-full bg-muted"
+            role="img"
+            aria-label={
+              barBase > 0
+                ? `Já saiu ${Math.round(outShare)}%, a pagar ${Math.round(dueShare)}%, livre ${Math.round(freeShare)}%`
+                : 'Sem movimento no mês'
+            }
+          >
+            <div className="h-full bg-rose-500" style={{ width: `${outShare}%` }} />
+            <div className="h-full bg-orange-500" style={{ width: `${dueShare}%` }} />
+            <div className="h-full bg-emerald-500" style={{ width: `${freeShare}%` }} />
+          </div>
+        </div>
+        {/* O que o mês significa, na mesma conta da barra, logo abaixo dela. */}
+        <p className="max-w-2xl text-[15px] leading-relaxed text-muted-foreground sm:text-base">
+          {heroSentence}
+        </p>
+      </section>
+
+      {/* Blocos em card vão de borda a borda, como o card do saldo. */}
+      <div className="grid gap-4 sm:gap-5 lg:grid-cols-2">
+        {/* Pra onde foi o dinheiro */}
+        {/* Categorias e próximas contas em cards, como o do saldo. */}
+        <section
+          aria-labelledby="dash-categorias"
+          className="min-w-0 space-y-4 rounded-3xl border border-border bg-card p-5 shadow-sm sm:p-6"
+        >
+          <SectionHeading id="dash-categorias" title="Pra onde foi" emphasis="seu dinheiro" />
+          {/* Só as três maiores; o resto vira uma linha (o detalhe fica na
+              análise completa). */}
+          <TopCategories
+            slices={data.expensesByCategory}
+            visible={3}
+            othersLabel="Outras categorias"
+            plain
+          />
+        </section>
+
+        {/* Contas a pagar */}
+        <section
+          aria-labelledby="dash-contas"
+          className="min-w-0 space-y-3 rounded-3xl border border-border bg-card p-5 shadow-sm sm:p-6"
+        >
+          <SectionHeading id="dash-contas" title="Próximas" emphasis="contas" />
+          {bills.length === 0 ? (
+            <p className="py-4 text-sm text-muted-foreground">Nenhuma conta em aberto.</p>
+          ) : (
+            <>
+              <ul>
+                {visibleBills.map((bill) => (
+                  <BillRow key={`${bill.kind}-${bill.id}`} bill={bill} />
+                ))}
+              </ul>
+              {bills.length > BILLS_PREVIEW && (
+                <Button
+                  variant="ghost"
+                  className="w-full"
+                  onClick={() => setShowAllBills((v) => !v)}
                 >
-                  <card.icon className="h-4 w-4" />
-                </span>
-              </div>
-              <p className="truncate text-lg font-bold sm:text-2xl">{formatCurrency(card.value)}</p>
-              {card.hint}
-            </CardContent>
-          </Card>
-        ))}
+                  {showAllBills ? 'Mostrar menos' : `Ver todas (${bills.length})`}
+                </Button>
+              )}
+            </>
+          )}
+        </section>
       </div>
 
-      {/* Compromissos, cartões e projeção — por vencimento, a partir de hoje */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
-        <Card className="rounded-2xl">
-          <CardContent className="space-y-1 p-4">
-            <p className="text-xs font-medium text-muted-foreground">Vencidas e não pagas</p>
-            <p className={cn('text-lg font-bold', overdueTotal > 0 ? 'text-rose-600' : undefined)}>
-              {formatCurrency(overdueTotal)}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              contas {formatCurrency(overdueBills)} · faturas{' '}
-              {formatCurrency(data.commitments.invoicesOverdue)}
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="rounded-2xl">
-          <CardContent className="space-y-1 p-4">
-            <p className="text-xs font-medium text-muted-foreground">A vencer até {horizonLabel}</p>
-            <p className="text-lg font-bold">{formatCurrency(dueTotal)}</p>
-            <p className="text-xs text-muted-foreground">
-              contas {formatCurrency(dueBills)} · faturas{' '}
-              {formatCurrency(data.commitments.invoicesToHorizon)}
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="rounded-2xl">
-          <CardContent className="space-y-1 p-4">
-            <p className="text-xs font-medium text-muted-foreground">Dívida efetiva no cartão</p>
-            {data.cards ? (
-              <>
-                <p className="text-lg font-bold">{formatCurrency(data.cards.totalDebt)}</p>
-                <p className="text-xs text-muted-foreground">
-                  parcelas futuras a pagar {formatCurrency(data.cards.futureInstallments)}
-                </p>
-                {data.cards.creditBalance > 0 && (
-                  <p className="text-xs text-emerald-700">
-                    saldo credor {formatCurrency(data.cards.creditBalance)}
-                  </p>
-                )}
-                {data.cards.forecast > 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    assinaturas/compras previstas {formatCurrency(data.cards.forecast)} (fora da
-                    dívida)
-                  </p>
-                )}
-                {data.cards.incompleteCards > 0 && (
-                  <p className="text-xs text-amber-700">
-                    {data.cards.incompleteCards} cartão(ões) sem configuração: dívida desconhecida
-                  </p>
-                )}
-              </>
-            ) : (
-              <p className="text-sm text-muted-foreground">Nenhum cartão no filtro.</p>
-            )}
-          </CardContent>
-        </Card>
-        <Card className="rounded-2xl">
-          <CardContent className="space-y-1 p-4">
-            <p className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
-              <CalendarClock className="h-3.5 w-3.5" />
-              Saldo projetado até {horizonLabel}
-            </p>
-            {data.projected ? (
-              <>
+      {/* Tudo o que é análise fica recolhido: quem quer o detalhe abre. */}
+      <div>
+        <Button
+          variant="outline"
+          className="w-full rounded-xl"
+          aria-expanded={showDetails}
+          aria-controls="dash-analise"
+          onClick={() => setShowDetails((v) => !v)}
+        >
+          {showDetails ? 'Esconder análise completa' : 'Ver análise completa'}
+          <ChevronDown
+            className={cn('h-4 w-4 transition-transform', showDetails && 'rotate-180')}
+          />
+        </Button>
+      </div>
+
+      {showDetails && (
+        <div id="dash-analise" className="space-y-4 sm:space-y-6">
+          <DateBasisNote variant="spending" />
+
+          {/* Compromissos, cartões e projeção — por vencimento, a partir de hoje */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
+            <Card className="rounded-2xl">
+              <CardContent className="space-y-1 p-4">
+                <p className="text-xs font-medium text-muted-foreground">Vencidas e não pagas</p>
                 <p
                   className={cn(
                     'text-lg font-bold',
-                    data.projected.value < 0 ? 'text-rose-600' : undefined,
+                    overdueTotal > 0 ? 'text-rose-600 dark:text-rose-400' : undefined,
                   )}
                 >
-                  {formatCurrency(data.projected.value)}
+                  {formatCurrency(overdueTotal)}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  saldo em contas + a receber (
-                  {formatCurrency(data.projected.components.receivable)}) − contas vencidas e a
-                  vencer e faturas até {horizonLabel}. Não é saldo bancário nem patrimônio.
+                  contas {formatCurrency(overdueBills)} · faturas{' '}
+                  {formatCurrency(data.commitments.invoicesOverdue)}
                 </p>
-              </>
-            ) : (
-              <p className="text-sm text-muted-foreground">Sem conta no filtro.</p>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Fluxo de caixa realizado e outras posições */}
-      <Card className="rounded-2xl">
-        <CardContent className="space-y-2 p-4 sm:p-5">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-muted text-foreground">
-              <ArrowLeftRight className="h-4 w-4" />
-            </span>
-            <div>
-              <CardTitle className="text-base">Fluxo de caixa realizado</CardTitle>
-              <p className="text-xs text-muted-foreground">
-                O que de fato entrou e saiu das contas no período, pela data do pagamento.
-              </p>
-            </div>
+              </CardContent>
+            </Card>
+            <Card className="rounded-2xl">
+              <CardContent className="space-y-1 p-4">
+                <p className="text-xs font-medium text-muted-foreground">
+                  A vencer até {horizonLabel}
+                </p>
+                <p className="text-lg font-bold">{formatCurrency(dueTotal)}</p>
+                <p className="text-xs text-muted-foreground">
+                  contas {formatCurrency(dueBills)} · faturas{' '}
+                  {formatCurrency(data.commitments.invoicesToHorizon)}
+                </p>
+              </CardContent>
+            </Card>
+            <Card className="rounded-2xl">
+              <CardContent className="space-y-1 p-4">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Dívida efetiva no cartão
+                </p>
+                {data.cards ? (
+                  <>
+                    <p className="text-lg font-bold">{formatCurrency(data.cards.totalDebt)}</p>
+                    <p className="text-xs text-muted-foreground">
+                      parcelas futuras a pagar {formatCurrency(data.cards.futureInstallments)}
+                    </p>
+                    {data.cards.creditBalance > 0 && (
+                      <p className="text-xs text-emerald-700 dark:text-emerald-400">
+                        saldo credor {formatCurrency(data.cards.creditBalance)}
+                      </p>
+                    )}
+                    {data.cards.forecast > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        assinaturas/compras previstas {formatCurrency(data.cards.forecast)} (fora da
+                        dívida)
+                      </p>
+                    )}
+                    {data.cards.incompleteCards > 0 && (
+                      <p className="text-xs text-amber-700 dark:text-amber-400">
+                        {data.cards.incompleteCards} cartão(ões) sem configuração: dívida
+                        desconhecida
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Nenhum cartão no filtro.</p>
+                )}
+              </CardContent>
+            </Card>
+            <Card className="rounded-2xl">
+              <CardContent className="space-y-1 p-4">
+                <p className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  Saldo projetado até {horizonLabel}
+                </p>
+                {data.projected ? (
+                  <>
+                    <p
+                      className={cn(
+                        'text-lg font-bold',
+                        data.projected.value < 0 ? 'text-rose-600 dark:text-rose-400' : undefined,
+                      )}
+                    >
+                      {formatCurrency(data.projected.value)}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      saldo em contas + a receber (
+                      {formatCurrency(data.projected.components.receivable)}) − contas vencidas e a
+                      vencer e faturas até {horizonLabel}. Não é saldo bancário nem patrimônio.
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Sem conta no filtro.</p>
+                )}
+              </CardContent>
+            </Card>
           </div>
-          <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-5">
-            {[
-              ['Entradas', data.cashFlow.inflow],
-              ['Pagamentos', -data.cashFlow.outflow],
-              ['Faturas pagas', -data.cashFlow.invoicePayments],
-              ['Aportes, resgates e empréstimos', data.cashFlow.transfersNet],
-              ['Variação do caixa', data.cashFlow.net],
-            ].map(([label, value]) => (
-              <div key={label as string} className="rounded-lg bg-muted/40 p-2">
-                <dt className="text-xs text-muted-foreground">{label}</dt>
-                <dd className="font-semibold">{formatCurrency(value as number)}</dd>
+
+          {/* Fluxo de caixa realizado e outras posições */}
+          <Card className="rounded-2xl">
+            <CardContent className="space-y-2 p-4 sm:p-5">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-muted text-foreground">
+                  <ArrowLeftRight className="h-4 w-4" />
+                </span>
+                <div>
+                  <CardTitle className="text-base">Fluxo de caixa realizado</CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    O que de fato entrou e saiu das contas no período, pela data do pagamento.
+                  </p>
+                </div>
               </div>
-            ))}
-          </dl>
-          {(data.investmentsBalance !== 0 || data.loansDebt > 0) && (
-            <p className="text-xs text-muted-foreground">
-              Fora do saldo em contas: investimentos {formatCurrency(data.investmentsBalance)} ·
-              empréstimos a pagar {formatCurrency(data.loansDebt)}.
-            </p>
-          )}
-          {(data.spending.byNature.asset_acquisition > 0 ||
-            data.spending.byNature.financial_cost > 0) && (
-            <p className="text-xs text-muted-foreground">
-              Nos gastos do período: aquisição de bens{' '}
-              {formatCurrency(data.spending.byNature.asset_acquisition)} · juros e tarifas{' '}
-              {formatCurrency(data.spending.byNature.financial_cost)}.
-            </p>
-          )}
-        </CardContent>
-      </Card>
+              <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-5">
+                {[
+                  ['Entradas', data.cashFlow.inflow],
+                  ['Pagamentos', -data.cashFlow.outflow],
+                  ['Faturas pagas', -data.cashFlow.invoicePayments],
+                  ['Aportes, resgates e empréstimos', data.cashFlow.transfersNet],
+                  ['Variação do caixa', data.cashFlow.net],
+                ].map(([label, value]) => (
+                  <div key={label as string} className="rounded-lg bg-muted/40 p-2">
+                    <dt className="text-xs text-muted-foreground">{label}</dt>
+                    <dd className="font-semibold">{formatCurrency(value as number)}</dd>
+                  </div>
+                ))}
+              </dl>
+              {data.loansDebt > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Empréstimos a pagar: {formatCurrency(data.loansDebt)}.
+                </p>
+              )}
+              {(data.spending.byNature.asset_acquisition > 0 ||
+                data.spending.byNature.financial_cost > 0) && (
+                <p className="text-xs text-muted-foreground">
+                  Nos gastos do período: aquisição de bens{' '}
+                  {formatCurrency(data.spending.byNature.asset_acquisition)} · juros e tarifas{' '}
+                  {formatCurrency(data.spending.byNature.financial_cost)}.
+                </p>
+              )}
+            </CardContent>
+          </Card>
 
-      {/* Saúde financeira */}
-      <Card className="rounded-2xl">
-        <CardContent className="space-y-3 p-4 sm:p-5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-muted text-foreground">
-                <Scale className="h-4 w-4" />
-              </span>
-              <CardTitle className="text-base">Saúde Financeira</CardTitle>
-            </div>
-            <Badge className={health.badgeClass}>{health.label}</Badge>
-          </div>
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
-            <div
-              className={cn('h-full rounded-full transition-all', health.barClass)}
-              style={{ width: `${healthBarWidth}%` }}
+          {/* Despesas por categoria: consolidado, contas e cartões */}
+          <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-3">
+            <CategoryBars
+              title={'Todas as\ncategorias'}
+              subtitle={
+                filterActive
+                  ? 'Gastos do mês no filtro · parcela no mês dela'
+                  : 'Gastos do mês · parcela no mês dela'
+              }
+              slices={data.expensesByCategory}
+            />
+            <ResourceCategoryChart
+              kind="accounts"
+              resources={chartAccounts}
+              periodStart={periodStart}
+              periodEnd={periodEnd}
+              emptyText={
+                filterActive ? 'Nenhuma conta no filtro atual' : 'Nenhuma conta cadastrada'
+              }
+            />
+            <ResourceCategoryChart
+              kind="cards"
+              resources={chartCards}
+              periodStart={periodStart}
+              periodEnd={periodEnd}
+              emptyText={
+                filterActive ? 'Nenhum cartão no filtro atual' : 'Nenhum cartão cadastrado'
+              }
             />
           </div>
-          <p className="text-xs text-muted-foreground">
-            {hasIncome
-              ? `O resultado do período (receitas recebidas − gastos do mês) é ${savingsRate.toFixed(0)}% das receitas recebidas.`
-              : 'Ainda sem receita recebida neste período para calcular.'}
-          </p>
-        </CardContent>
-      </Card>
 
-      {/* Despesas por categoria: consolidado, contas e cartões */}
-      <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-3">
-        <CategoryBars
-          title={'Para onde foi\nseu dinheiro'}
-          subtitle={
-            filterActive
-              ? 'Gastos do mês no filtro · parcela no mês dela'
-              : 'Gastos do mês · parcela no mês dela'
-          }
-          slices={data.expensesByCategory}
-        />
-        <ResourceCategoryChart
-          kind="accounts"
-          resources={chartAccounts}
-          periodStart={periodStart}
-          periodEnd={periodEnd}
-          emptyText={filterActive ? 'Nenhuma conta no filtro atual' : 'Nenhuma conta cadastrada'}
-        />
-        <ResourceCategoryChart
-          kind="cards"
-          resources={chartCards}
-          periodStart={periodStart}
-          periodEnd={periodEnd}
-          emptyText={filterActive ? 'Nenhum cartão no filtro atual' : 'Nenhum cartão cadastrado'}
-        />
-      </div>
+          {/* Evolução mensal + Lançamentos diários */}
+          <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
+            <Card className="rounded-2xl">
+              <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
+                <div>
+                  <CardTitle className="text-base">Receitas x Gastos</CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    Receitas recebidas e gastos do mês (parcela no mês dela)
+                  </p>
+                </div>
+                <Select
+                  aria-label="Período do gráfico"
+                  value={evolutionMonths}
+                  onChange={(e) => setEvolutionMonths(Number(e.target.value))}
+                  className="h-8 w-auto text-xs"
+                >
+                  <option value={6}>6 meses</option>
+                  <option value={12}>12 meses</option>
+                </Select>
+              </CardHeader>
+              <CardContent>
+                <IncomeExpenseBarsLazy data={evolutionData} xKey="label" />
+                <div className="mt-2 flex items-center justify-center gap-6 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#10b981]" /> Receitas recebidas
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#f43f5e]" /> Gastos
+                  </span>
+                </div>
+              </CardContent>
+            </Card>
 
-      {/* Evolução mensal + Lançamentos diários */}
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
-        <Card className="rounded-2xl">
-          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-            <div>
-              <CardTitle className="text-base">Receitas x Gastos</CardTitle>
-              <p className="text-xs text-muted-foreground">
-                Receitas recebidas e gastos do mês (parcela no mês dela)
-              </p>
-            </div>
-            <Select
-              value={evolutionMonths}
-              onChange={(e) => setEvolutionMonths(Number(e.target.value))}
-              className="h-8 w-auto text-xs"
-            >
-              <option value={6}>6 meses</option>
-              <option value={12}>12 meses</option>
-            </Select>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={240}>
-              <BarChart data={evolutionData} barGap={2}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
-                <XAxis dataKey="label" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11 }} width={48} axisLine={false} tickLine={false} />
-                <Tooltip formatter={tooltipCurrency} cursor={{ fill: 'hsl(var(--muted))' }} />
-                <Bar dataKey="income" name="Receitas" fill="#10b981" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="expense" name="Gastos" fill="#f43f5e" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-            <div className="mt-2 flex items-center justify-center gap-6 text-xs text-muted-foreground">
-              <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#10b981]" /> Receitas recebidas
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#f43f5e]" /> Gastos
-              </span>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="rounded-2xl">
-          <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-            <CardTitle className="text-base">Gastos e receitas por dia</CardTitle>
-            <Select
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
-              className="h-8 w-auto text-xs"
-            >
-              <MonthOptions past={monthOptions.past} future={monthOptions.future} />
-            </Select>
-          </CardHeader>
-          <CardContent>
-            {dailyLoading || !daily ? (
-              <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground">
-                Carregando...
-              </div>
-            ) : (
-              <ResponsiveContainer width="100%" height={240}>
-                <BarChart data={daily.days} barGap={1}>
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    vertical={false}
-                    stroke="hsl(var(--border))"
+            <Card className="rounded-2xl">
+              <CardHeader>
+                <CardTitle className="text-base">
+                  Gastos e receitas por dia · {monthLabelFull(selectedMonth)}
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                {dailyLoading || !daily ? (
+                  <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground">
+                    Carregando...
+                  </div>
+                ) : (
+                  <IncomeExpenseBarsLazy
+                    data={daily.days}
+                    xKey="day"
+                    dense
+                    labelFormatter={(d) => `Dia ${String(d)}`}
                   />
-                  <XAxis
-                    dataKey="day"
-                    tick={{ fontSize: 10 }}
-                    interval={1}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis tick={{ fontSize: 11 }} width={48} axisLine={false} tickLine={false} />
-                  <Tooltip
-                    formatter={tooltipCurrency}
-                    cursor={{ fill: 'hsl(var(--muted))' }}
-                    labelFormatter={(d) => `Dia ${d}`}
-                  />
-                  <Bar dataKey="income" name="Receitas" fill="#10b981" radius={[3, 3, 0, 0]} />
-                  <Bar dataKey="expense" name="Gastos" fill="#f43f5e" radius={[3, 3, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Próximas contas a pagar */}
-      <Card className="rounded-2xl">
-        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
-          <div>
-            <CardTitle className="text-base">Contas a pagar</CardTitle>
-            <p className="text-xs text-muted-foreground">
-              Em aberto, vencidas primeiro — vencer não paga nada
-            </p>
+                )}
+              </CardContent>
+            </Card>
           </div>
-          {data.upcomingBills.length > 0 && (
-            <Badge variant="secondary">{data.upcomingBills.length} em aberto</Badge>
-          )}
-        </CardHeader>
-        <CardContent>
-          {data.upcomingBills.length === 0 ? (
-            <div className="flex h-[120px] items-center justify-center text-sm text-muted-foreground">
-              Nenhuma conta em aberto 🎉
-            </div>
-          ) : (
-            <ul className="divide-y divide-border">
-              {data.upcomingBills.map((bill) => {
-                const overdue = bill.isOverdue;
-                const isInvoice = bill.kind === 'invoice';
-                const Icon = isInvoice ? CreditCardIcon : Receipt;
-                const content = (
-                  <>
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span
-                        className={cn(
-                          'flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
-                          isInvoice ? 'bg-violet-50 text-violet-600' : 'bg-amber-50 text-amber-600',
-                        )}
-                      >
-                        <Icon className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">{bill.description}</p>
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                          <span>Vence em {formatDueDate(bill.transactionDate)}</span>
-                          {overdue && (
-                            <Badge variant="destructive" className="px-1.5 py-0 text-[10px]">
-                              Vencido
-                            </Badge>
-                          )}
-                          {isInvoice && bill.invoiceState === 'open' && (
-                            <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-                              Fatura aberta
-                            </Badge>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    <span className="shrink-0 text-sm font-semibold">
-                      {formatCurrency(bill.remaining)}
-                    </span>
-                  </>
-                );
-                return (
-                  <li key={`${bill.kind}-${bill.id}`} className="py-3 first:pt-0 last:pb-0">
-                    {isInvoice && bill.cardId ? (
-                      <Link
-                        // A fatura é identificada pelo mês do vencimento.
-                        href={`/app/pessoal/faturas?cartao=${bill.cardId}&mes=${bill.transactionDate.slice(0, 7)}`}
-                        className="-mx-2 flex items-center justify-between gap-3 rounded-lg px-2 transition-colors hover:bg-muted/40"
-                        aria-label={`${bill.description}, ${formatCurrency(bill.remaining)}, vence em ${formatDueDate(bill.transactionDate)}`}
-                      >
-                        {content}
-                      </Link>
-                    ) : (
-                      <div className="flex items-center justify-between gap-3">{content}</div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+        </div>
+      )}
     </div>
+  );
+}
+
+/** Dias entre hoje e o vencimento (negativo: já venceu). */
+function daysUntil(iso: string) {
+  const due = new Date(`${iso.slice(0, 10)}T00:00:00`);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((due.getTime() - today.getTime()) / 86_400_000);
+}
+
+function dueText(days: number) {
+  if (days < -1) return `Venceu há ${-days} dias`;
+  if (days === -1) return 'Venceu ontem';
+  if (days === 0) return 'Vence hoje';
+  if (days === 1) return 'Vence amanhã';
+  return `Vence em ${days} dias`;
+}
+
+/**
+ * Uma conta a pagar. A data é o que importa, então ela vira o selo da
+ * esquerda ("10 dez"); vencida, o selo e o texto ficam vermelhos.
+ */
+function BillRow({ bill }: { bill: UpcomingBill }) {
+  const isInvoice = bill.kind === 'invoice';
+  const date = new Date(`${bill.transactionDate.slice(0, 10)}T00:00:00`);
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = date.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
+  const days = daysUntil(bill.transactionDate);
+  const overdue = bill.isOverdue;
+  const detail = [
+    dueText(days),
+    isInvoice ? (bill.invoiceState === 'open' ? 'fatura aberta' : 'fatura') : bill.category?.name,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const content = (
+    <>
+      <span
+        className={cn(
+          'flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl border leading-none',
+          overdue
+            ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300'
+            : 'border-border bg-card',
+        )}
+        aria-hidden
+      >
+        <span className="text-base font-bold tabular-nums">{day}</span>
+        <span
+          className={cn(
+            'mt-0.5 font-mono text-[10px] lowercase',
+            overdue ? undefined : 'text-muted-foreground',
+          )}
+        >
+          {month}
+        </span>
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold">{bill.description}</span>
+        <span
+          className={cn(
+            'block truncate text-xs',
+            overdue ? 'font-medium text-rose-600 dark:text-rose-400' : 'text-muted-foreground',
+          )}
+        >
+          {detail}
+        </span>
+      </span>
+      <span className="shrink-0 text-sm font-bold tabular-nums">
+        {formatCurrency(bill.remaining)}
+      </span>
+    </>
+  );
+  return (
+    <li className="py-1.5">
+      {isInvoice && bill.cardId ? (
+        <Link
+          // A fatura é identificada pelo mês do vencimento.
+          href={`/app/pessoal/faturas?cartao=${bill.cardId}&mes=${bill.transactionDate.slice(0, 7)}`}
+          className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-1 transition-colors hover:bg-muted/40"
+          aria-label={`${bill.description}, ${formatCurrency(bill.remaining)}, vence em ${formatDueDate(bill.transactionDate)}`}
+        >
+          {content}
+        </Link>
+      ) : (
+        <div className="flex items-center gap-3">{content}</div>
+      )}
+    </li>
   );
 }

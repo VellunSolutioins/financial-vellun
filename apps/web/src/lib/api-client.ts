@@ -72,14 +72,17 @@ async function request<T>(path: string, options?: RequestInit, retry = true): Pr
   const method = (options?.method ?? 'GET').toUpperCase();
   const csrfToken = SAFE_METHODS.has(method) ? undefined : readCsrfToken();
 
+  // `Content-Type` só quando há corpo: num GET ele não diz nada e transforma a
+  // chamada em "não simples" para o CORS, o que custa um OPTIONS antes de cada
+  // leitura (web e API ficam em origens diferentes).
   const res = await fetch(`${API_URL}${path}`, {
     credentials: 'include',
+    ...options,
     headers: {
-      'Content-Type': 'application/json',
+      ...(options?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(csrfToken ? { 'x-csrf-token': csrfToken } : {}),
       ...options?.headers,
     },
-    ...options,
   });
 
   // Access token expirado: tenta renovar via refresh_token e refaz a chamada uma vez.

@@ -80,6 +80,9 @@ async function bootstrap() {
     // e é ele que permite levar um erro visto na tela direto para o Loki.
     exposedHeaders: [CORRELATION_HEADER],
     optionsSuccessStatus: 204,
+    // Guarda o preflight por 2 h (o teto do Chrome). Sem isso o navegador usa
+    // 5 s, e quase toda escrita (POST/PATCH/DELETE com CSRF) pagava um OPTIONS.
+    maxAge: 7200,
   });
 
   app.use(cookieParser());

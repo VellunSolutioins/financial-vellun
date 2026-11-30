@@ -48,6 +48,14 @@ const entryInclude = { category: true, account: true } satisfies Prisma.Transact
 
 type Entry = Prisma.TransactionGetPayload<{ include: typeof entryInclude }>;
 
+/** Tipos que entram no dinheiro do dia (o resto, fora transferência, sai). */
+const INFLOW_TYPES = new Set<string>(['income', 'refund', 'opening_credit']);
+
+/** Dia de uma coluna `@db.Date` (meia-noite UTC), como a tela agrupa: `YYYY-MM-DD`. */
+function dayKey(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
 @Injectable()
 export class TransactionsService {
   private readonly logger = new Logger(TransactionsService.name);
@@ -151,6 +159,15 @@ export class TransactionsService {
       this.prisma.transaction.count({ where }),
     ]);
 
+    // A tela agrupa por dia de vencimento: só faz sentido nessa ordenação.
+    const dayTotals =
+      orderByField === 'transactionDate'
+        ? await this.dayTotals(
+            where,
+            data.map((t) => t.transactionDate),
+          )
+        : {};
+
     const today = todaySaoPaulo();
     return {
       data: data.map((t) => withSettlementInfo(t, today)),
@@ -160,7 +177,51 @@ export class TransactionsService {
         limit,
         totalPages: Math.ceil(total / limit),
       },
+      dayTotals,
     };
+  }
+
+  /**
+   * Total líquido de cada dia (`YYYY-MM-DD`) que aparece na página, somando
+   * **todos** os lançamentos daquele dia com os mesmos filtros — não só os da
+   * página. Um dia dividido entre duas páginas mostra o mesmo total nas duas.
+   *
+   * Mesma regra do cabeçalho do dia na tela: cancelados e transferências não
+   * entram; receita, estorno e crédito inicial somam; o resto subtrai.
+   */
+  private async dayTotals(
+    where: Prisma.TransactionWhereInput,
+    days: Date[],
+  ): Promise<Record<string, number>> {
+    if (days.length === 0) return {};
+    const times = days.map((d) => d.getTime());
+    const rows = await this.prisma.transaction.groupBy({
+      by: ['transactionDate', 'type'],
+      where: {
+        AND: [
+          where,
+          {
+            transactionDate: {
+              gte: new Date(Math.min(...times)),
+              lte: new Date(Math.max(...times)),
+            },
+            status: { not: 'cancelled' },
+            type: { not: 'transfer' },
+          },
+        ],
+      },
+      _sum: { amount: true },
+    });
+
+    const wanted = new Set(days.map(dayKey));
+    const centsByDay = new Map<string, number>();
+    for (const row of rows) {
+      const day = dayKey(row.transactionDate);
+      if (!wanted.has(day)) continue;
+      const sign = INFLOW_TYPES.has(row.type) ? 1 : -1;
+      centsByDay.set(day, (centsByDay.get(day) ?? 0) + sign * cents(row._sum.amount));
+    }
+    return Object.fromEntries([...wanted].map((day) => [day, (centsByDay.get(day) ?? 0) / 100]));
   }
 
   /**

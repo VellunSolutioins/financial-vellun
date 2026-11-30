@@ -92,10 +92,15 @@ interface TransactionsResponse {
     totalPages?: number;
     total_pages?: number;
   };
+  /**
+   * Total líquido de cada dia (`YYYY-MM-DD`) da página, somando o dia inteiro
+   * com os mesmos filtros — não só os lançamentos desta página.
+   */
+  dayTotals?: Record<string, number>;
 }
 
 type Meta = { total: number; page: number; limit: number; total_pages: number };
-type Page = { data: Transaction[]; meta: Meta; at: number };
+type Page = { data: Transaction[]; meta: Meta; dayTotals: Record<string, number>; at: number };
 
 /**
  * Páginas já carregadas, por filtro (inclusive página, ordem e aba). Voltar a
@@ -124,6 +129,7 @@ async function loadPage(key: string): Promise<Page> {
       limit: res.meta.limit,
       total_pages: res.meta.total_pages ?? res.meta.totalPages ?? 1,
     },
+    dayTotals: res.dayTotals ?? {},
     at: Date.now(),
   };
   pageCache.delete(key);
@@ -195,6 +201,8 @@ export function useTransactions(filters: TransactionFilters) {
   return {
     data: page?.data ?? [],
     meta: page?.meta ?? { total: 0, page: 1, limit: 20, total_pages: 1 },
+    /** Total do dia inteiro, por dia; dia ausente = total desconhecido (não mostrar). */
+    dayTotals: page?.dayTotals ?? {},
     loading: page === null && !error,
     /** Mostrando a lista do filtro anterior enquanto a nova carrega. */
     refreshing: page !== null && page.key !== key && !error,
