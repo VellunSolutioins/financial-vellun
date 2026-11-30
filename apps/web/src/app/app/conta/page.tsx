@@ -1,6 +1,5 @@
 'use client';
 import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -11,12 +10,11 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAuth } from '@/contexts/auth-context';
 import { useToast } from '@/components/ui/toast';
-import { useConfirm } from '@/components/ui/confirm';
 import { WhatsappCard } from '@/components/whatsapp/whatsapp-card';
 import { SubscriptionSummaryCard } from '@/components/billing/subscription-summary-card';
+import { SessionsCard } from '@/components/account/sessions-card';
 import {
   getProfile,
-  logoutAll,
   updateBusinessProfile,
   updateIndividualProfile,
   updateMe,
@@ -91,8 +89,6 @@ const profileTypeLabels: Record<string, string> = {
 export default function MinhaContaPage() {
   const { user, setUser } = useAuth();
   const toast = useToast();
-  const confirm = useConfirm();
-  const router = useRouter();
 
   const {
     register,
@@ -281,24 +277,6 @@ export default function MinhaContaPage() {
       toast.success('Senha atualizada. Os outros dispositivos foram desconectados.');
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : 'Erro ao atualizar senha');
-    }
-  };
-
-  const onLogoutAll = async () => {
-    const ok = await confirm({
-      title: 'Sair de todos os dispositivos?',
-      description:
-        'Você será desconectado aqui e em qualquer outro navegador ou celular em que tenha entrado.',
-      confirmText: 'Sair de todos',
-      variant: 'destructive',
-    });
-    if (!ok) return;
-    try {
-      await logoutAll();
-      setUser(null);
-      router.push('/login');
-    } catch (e: unknown) {
-      toast.error(e instanceof Error ? e.message : 'Erro ao encerrar as sessões');
     }
   };
 
@@ -564,24 +542,7 @@ export default function MinhaContaPage() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Sessões</CardTitle>
-          <p className="text-xs text-muted-foreground">
-            Perdeu um aparelho ou entrou num computador que não é seu? Encerre todas as sessões.
-          </p>
-        </CardHeader>
-        <CardContent>
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full sm:w-auto"
-            onClick={() => void onLogoutAll()}
-          >
-            Sair de todos os dispositivos
-          </Button>
-        </CardContent>
-      </Card>
+      <SessionsCard />
     </div>
   );
 }

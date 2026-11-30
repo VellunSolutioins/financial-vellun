@@ -41,6 +41,7 @@ function createMocks() {
   const mail = { sendPasswordReset: jest.fn().mockResolvedValue(undefined) };
   const config = { get: jest.fn().mockReturnValue('https://app.example.com/') };
   const notifier = { notify: jest.fn() };
+  const loginAttempts = { clear: jest.fn().mockResolvedValue(undefined) };
   const service = new PasswordResetService(
     prisma as any,
     sessions as any,
@@ -48,8 +49,9 @@ function createMocks() {
     mail as any,
     config as any,
     notifier as any,
+    loginAttempts as any,
   );
-  return { tx, prisma, sessions, securityEvents, mail, config, notifier, service };
+  return { tx, prisma, sessions, securityEvents, mail, config, notifier, loginAttempts, service };
 }
 
 function tokenRow(overrides: Record<string, unknown> = {}) {
@@ -199,7 +201,8 @@ describe('PasswordResetService', () => {
 
   describe('resetPassword', () => {
     it('troca a senha, apaga os links e encerra as sessões na mesma transação', async () => {
-      const { service, prisma, tx, sessions, securityEvents, notifier } = createMocks();
+      const { service, prisma, tx, sessions, securityEvents, notifier, loginAttempts } =
+        createMocks();
       prisma.passwordResetToken.findUnique.mockResolvedValue(tokenRow());
 
       const result = await service.resetPassword(TOKEN, NEW_PASSWORD, { ip: '1.2.3.4' });
@@ -232,6 +235,8 @@ describe('PasswordResetService', () => {
         name: true,
       });
       expect(notifier.notify).toHaveBeenCalledWith(USER, 'reset');
+      // Quem chegou aqui pelo bloqueio de tentativas entra na hora com a senha nova.
+      expect(loginAttempts.clear).toHaveBeenCalledWith(USER.email);
     });
 
     it('falha ao revogar as sessões: a transação inteira falha', async () => {

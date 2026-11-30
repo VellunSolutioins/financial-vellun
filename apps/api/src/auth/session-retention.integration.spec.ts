@@ -1,6 +1,7 @@
 import { JwtService } from '@nestjs/jwt';
 
 import { FinancialEnv, createFinancialEnv, integration } from '../../test/financial-test-env';
+import { SecurityEventsService } from '../security-events/security-events.service';
 import { SessionService } from './session.service';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -62,5 +63,40 @@ integration('limpeza das sessões encerradas (PostgreSQL)', () => {
     expect(removed).toBeGreaterThanOrEqual(2);
     expect(left.map((s) => s.id)).not.toContain(expiredLongAgo.id);
     expect(left.map((s) => s.id)).not.toContain(revokedLongAgo.id);
+  });
+
+  it('apaga os eventos de login com mais de 30 dias e mantém o resto da trilha', async () => {
+    const userId = await env.createUser();
+    const securityEvents = new SecurityEventsService(env.prisma as any);
+    const now = new Date();
+    const event = (type: string, daysAgo: number) =>
+      env.prisma.userSecurityEvent.create({
+        data: {
+          userId,
+          type,
+          ip: '203.0.113.1',
+          createdAt: new Date(now.getTime() - daysAgo * DAY),
+        },
+      });
+
+    const oldLogin = await event('login', 40);
+    const oldFailure = await event('login_failed', 40);
+    const recentLogin = await event('login', 10);
+    const oldPasswordChange = await event('password_changed', 40);
+    const oldReuse = await event('session_reuse_detected', 40);
+
+    // O trigger append-only recusa UPDATE e TRUNCATE, não DELETE: a retenção passa.
+    const removed = await securityEvents.purgeAccessEvents(now);
+
+    const left = await env.prisma.userSecurityEvent.findMany({
+      where: { userId },
+      select: { id: true },
+    });
+    expect(left.map((e) => e.id).sort()).toEqual(
+      [recentLogin.id, oldPasswordChange.id, oldReuse.id].sort(),
+    );
+    expect(removed).toBeGreaterThanOrEqual(2);
+    expect(left.map((e) => e.id)).not.toContain(oldLogin.id);
+    expect(left.map((e) => e.id)).not.toContain(oldFailure.id);
   });
 });

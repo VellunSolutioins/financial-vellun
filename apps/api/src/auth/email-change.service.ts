@@ -14,6 +14,7 @@ import {
   SecurityEventsService,
   maskEmail,
 } from '../security-events/security-events.service';
+import { LoginAttemptsService } from './login-attempts.service';
 import { PasswordChangeNotifier } from './password-change-notifier.service';
 import { hashResetToken } from './password-reset.service';
 import { SessionService } from './session.service';
@@ -51,6 +52,7 @@ export class EmailChangeService {
     private readonly mail: MailService,
     private readonly config: ConfigService,
     private readonly notifier: PasswordChangeNotifier,
+    private readonly loginAttempts: LoginAttemptsService,
   ) {}
 
   /**
@@ -187,6 +189,9 @@ export class EmailChangeService {
     // Vai para o endereço devolvido e lembra do WhatsApp vinculado, que o
     // invasor pode ter trocado.
     this.notifier.notify(done.user, 'revert');
+    // Com a senha nova, o dono entra na hora, mesmo que alguém tenha esgotado
+    // as tentativas do e-mail devolvido.
+    await this.loginAttempts.clear(done.user.email);
 
     return { message: 'A conta voltou para o seu e-mail. Entre com a senha nova.' };
   }

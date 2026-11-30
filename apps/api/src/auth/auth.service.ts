@@ -144,8 +144,10 @@ export class AuthService implements OnModuleInit {
    */
   async login(dto: LoginDto, meta: SessionMeta = {}) {
     const email = normalizeEmail(dto.email);
-    const blockedFor = await this.loginAttempts.blockedFor(email);
-    if (blockedFor > 0) throw tooManyLoginAttempts(blockedFor);
+    // Reserva a tentativa antes de comparar a senha: contar só a falha, depois
+    // do bcrypt, deixava uma rajada simultânea passar inteira pelo limite.
+    const { attempt, retryAfterMs } = await this.loginAttempts.consume(email);
+    if (attempt > LOGIN_MAX_FAILURES) throw tooManyLoginAttempts(retryAfterMs);
 
     const user = await this.findUserByEmail(email);
     const valid = await bcrypt.compare(
@@ -153,15 +155,14 @@ export class AuthService implements OnModuleInit {
       user?.passwordHash ?? (await this.getDummyHash()),
     );
     if (!user || !valid) {
-      const failures = await this.loginAttempts.recordFailure(email);
-      // Só com a conta existente, e no máximo uma por falha aceita: a trilha
-      // não é apagada, e o limite impede que alguém a encha de propósito. Sem
-      // esperar a gravação (ela não lança): o tempo da resposta não pode
-      // diferenciar conta existente de inexistente.
-      if (user && failures <= LOGIN_MAX_FAILURES) {
+      // Só com a conta existente: no máximo uma linha por tentativa aceita, o
+      // que impede encher a trilha de propósito. Sem esperar a gravação (ela
+      // não lança): o tempo da resposta não pode diferenciar conta existente
+      // de inexistente.
+      if (user) {
         void this.securityEvents.record(user.id, 'login_failed', {
           ...meta,
-          metadata: { tentativa: failures },
+          metadata: { tentativa: attempt },
         });
       }
       throw new UnauthorizedException('Credenciais inválidas');

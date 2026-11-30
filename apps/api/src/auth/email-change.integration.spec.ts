@@ -22,6 +22,7 @@ integration('troca de e-mail e "Não fui eu" (PostgreSQL)', () => {
   let users: UsersService;
   const mail = { sendEmailChanged: jest.fn().mockResolvedValue(undefined) };
   const notifier = { notify: jest.fn() };
+  const loginAttempts = { clear: jest.fn().mockResolvedValue(undefined) };
 
   beforeAll(async () => {
     env = await createFinancialEnv();
@@ -44,6 +45,7 @@ integration('troca de e-mail e "Não fui eu" (PostgreSQL)', () => {
       mail as any,
       config as any,
       notifier as any,
+      loginAttempts as any,
     );
     users = new UsersService(
       env.prisma as any,
@@ -107,6 +109,8 @@ integration('troca de e-mail e "Não fui eu" (PostgreSQL)', () => {
       { id: userId, email: original, name: user.name },
       'revert',
     );
+    // Se alguém esgotou as tentativas do e-mail devolvido, o dono entra na hora.
+    expect(loginAttempts.clear).toHaveBeenCalledWith(original);
 
     // Nem o link do dono serve de novo, nem o que foi para o endereço do invasor.
     await expect(emailChange.revert(first.token, NEW_PASSWORD)).rejects.toMatchObject({

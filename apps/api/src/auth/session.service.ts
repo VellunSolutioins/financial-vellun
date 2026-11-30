@@ -291,6 +291,40 @@ export class SessionService {
     return count;
   }
 
+  /** Sessões ativas da conta, da usada mais recentemente para a mais antiga. */
+  listActive(userId: string, now = new Date()) {
+    return this.prisma.userSession.findMany({
+      where: {
+        userId,
+        revokedAt: null,
+        expiresAt: { gt: now },
+        absoluteExpiresAt: { gt: now },
+      },
+      select: { id: true, userAgent: true, createdAt: true, lastUsedAt: true, persistent: true },
+      orderBy: { lastUsedAt: 'desc' },
+    });
+  }
+
+  /**
+   * Encerra uma sessão **da própria conta**. `false` quando ela não existe, é
+   * de outra conta ou já tinha acabado: quem chama responde 404 nos três casos,
+   * sem revelar qual.
+   */
+  async revokeOwnSession(userId: string, sessionId: string): Promise<boolean> {
+    const now = new Date();
+    const { count } = await this.prisma.userSession.updateMany({
+      where: {
+        id: sessionId,
+        userId,
+        revokedAt: null,
+        expiresAt: { gt: now },
+        absoluteExpiresAt: { gt: now },
+      },
+      data: { revokedAt: now },
+    });
+    return count === 1;
+  }
+
   /**
    * Descobre a sessão pelos cookies, para o logout. Aceita access token
    * expirado: sair não pode depender de a sessão ainda estar ativa.

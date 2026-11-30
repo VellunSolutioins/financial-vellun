@@ -4,9 +4,9 @@ import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 
 import { RedisService } from '../redis/redis.service';
 
-/** Falhas aceitas por e-mail dentro da janela; a seguinte já é recusada. */
+/** Tentativas aceitas por e-mail dentro da janela; a seguinte já é recusada. */
 export const LOGIN_MAX_FAILURES = 5;
-/** Janela das falhas, contada a partir da primeira. */
+/** Janela das tentativas, contada a partir da primeira. */
 export const LOGIN_FAILURE_WINDOW_MS = 15 * 60_000;
 /** Teto do contador em memória, para um ataque com muitos e-mails não crescer sem limite. */
 const MEMORY_MAX_KEYS = 10_000;
@@ -14,6 +14,14 @@ const MEMORY_MAX_KEYS = 10_000;
 interface MemoryEntry {
   count: number;
   expiresAt: number;
+}
+
+/** Uma tentativa reservada por {@link LoginAttemptsService.consume}. */
+export interface LoginAttempt {
+  /** Número desta tentativa na janela (1, 2, …). Passou de `LOGIN_MAX_FAILURES`: recusar. */
+  attempt: number;
+  /** Milissegundos até a janela acabar. */
+  retryAfterMs: number;
 }
 
 /** Recusa enquanto o e-mail está bloqueado. O texto é o mesmo exista a conta ou não. */
@@ -33,10 +41,16 @@ export function tooManyLoginAttempts(retryAfterMs: number): HttpException {
  * Limite de login por e-mail, somado ao limite por IP da rota. Sem ele, quem
  * troca de IP testa senhas de uma conta sem parar.
  *
- * Conta falhas de qualquer e-mail, com conta ou sem: assim o bloqueio não
- * revela quem tem cadastro. O contador é compartilhado entre réplicas no
- * Redis, com a chave pelo SHA-256 do e-mail (o Redis não guarda endereços).
- * Se o Redis falhar, conta em memória nesta réplica, como o rate limit.
+ * Cada tentativa é **reservada antes** de comparar a senha ({@link consume}):
+ * contar só a falha, depois do bcrypt, deixava uma rajada de requisições
+ * simultâneas passar inteira pela checagem. O login certo devolve a conta a
+ * zero ({@link clear}), assim como redefinir a senha ou desfazer a troca de
+ * e-mail.
+ *
+ * Conta qualquer e-mail, com conta ou sem: assim o bloqueio não revela quem tem
+ * cadastro. O contador é compartilhado entre réplicas no Redis, com a chave
+ * pelo SHA-256 do e-mail (o Redis não guarda endereços). Se o Redis falhar,
+ * conta em memória nesta réplica, como o rate limit.
  */
 @Injectable()
 export class LoginAttemptsService {
@@ -46,37 +60,28 @@ export class LoginAttemptsService {
 
   constructor(private readonly redis: RedisService) {}
 
-  /** Milissegundos até o e-mail poder tentar de novo; 0 quando não está bloqueado. */
-  async blockedFor(email: string, now = Date.now()): Promise<number> {
-    const key = this.key(email);
-    const remote = await this.tryRedis(async (client) => {
-      const [count, ttl] = await Promise.all([client.get(key), client.pttl(key)]);
-      return { count: Number(count ?? 0), ttl };
-    });
-    if (remote) {
-      return remote.count >= LOGIN_MAX_FAILURES && remote.ttl > 0 ? remote.ttl : 0;
-    }
-    const entry = this.memoryEntry(key, now);
-    return entry && entry.count >= LOGIN_MAX_FAILURES ? entry.expiresAt - now : 0;
-  }
-
   /**
-   * Conta uma falha e retorna o total na janela. A janela começa na primeira
-   * falha e não se estende com as seguintes.
+   * Reserva uma tentativa de login para o e-mail, de forma atômica. A janela
+   * começa na primeira tentativa e não se estende com as seguintes.
    */
-  async recordFailure(email: string, now = Date.now()): Promise<number> {
+  async consume(email: string, now = Date.now()): Promise<LoginAttempt> {
     const key = this.key(email);
     const remote = await this.tryRedis(async (client) => {
       const result = await client
         .multi()
         .set(key, 0, 'PX', LOGIN_FAILURE_WINDOW_MS, 'NX')
         .incr(key)
+        .pttl(key)
         .exec();
-      const incr = result?.[1];
-      if (!incr || incr[0]) throw incr?.[0] ?? new Error('Resposta vazia do Redis');
-      return Number(incr[1]);
+      const [, incr, pttl] = result ?? [];
+      const failed = [incr, pttl].find((reply) => !reply || reply[0]);
+      if (failed !== undefined) throw failed?.[0] ?? new Error('Resposta vazia do Redis');
+      return {
+        attempt: Number(incr![1]),
+        retryAfterMs: Math.max(0, Number(pttl![1])),
+      };
     });
-    if (remote !== null) return remote;
+    if (remote) return remote;
 
     let entry = this.memoryEntry(key, now);
     if (!entry) {
@@ -85,10 +90,10 @@ export class LoginAttemptsService {
       this.memory.set(key, entry);
     }
     entry.count += 1;
-    return entry.count;
+    return { attempt: entry.count, retryAfterMs: entry.expiresAt - now };
   }
 
-  /** Login certo: zera as falhas do e-mail. */
+  /** Zera as tentativas do e-mail: login certo, senha redefinida ou troca de e-mail desfeita. */
   async clear(email: string): Promise<void> {
     const key = this.key(email);
     this.memory.delete(key);
@@ -96,7 +101,7 @@ export class LoginAttemptsService {
   }
 
   private key(email: string): string {
-    return `login-fail:${createHash('sha256').update(email).digest('hex')}`;
+    return `login-fail:${createHash('sha256').update(email.trim().toLowerCase()).digest('hex')}`;
   }
 
   private memoryEntry(key: string, now: number): MemoryEntry | null {

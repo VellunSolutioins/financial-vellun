@@ -100,6 +100,31 @@ export async function logout(): Promise<void> {
   await apiClient.post('/auth/logout', {});
 }
 
+/** Um aparelho conectado à conta (`GET /auth/sessions`). */
+export interface ActiveSession {
+  id: string;
+  browser: string | null;
+  os: string | null;
+  mobile: boolean;
+  createdAt: string;
+  /** Aproximado: a sessão registra o uso ao se renovar (a cada 15 min de uso). */
+  lastUsedAt: string;
+  /** Entrou com "Manter conectado". */
+  persistent: boolean;
+  /** É a sessão deste navegador. */
+  current: boolean;
+}
+
+/** Aparelhos conectados à conta. */
+export async function listSessions(): Promise<ActiveSession[]> {
+  return apiClient.get<ActiveSession[]>('/auth/sessions');
+}
+
+/** Desconecta um aparelho (não o deste navegador: esse sai por "Sair"). */
+export async function revokeSession(id: string): Promise<void> {
+  await apiClient.delete(`/auth/sessions/${encodeURIComponent(id)}`);
+}
+
 /** Encerra a sessão em todos os dispositivos, inclusive neste. */
 export async function logoutAll(): Promise<void> {
   await apiClient.post('/auth/logout-all', {});
