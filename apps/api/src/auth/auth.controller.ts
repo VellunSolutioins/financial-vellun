@@ -46,11 +46,11 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { user, tokens } = await this.authService.login(dto, {
-      userAgent: req.headers['user-agent'],
-      ip: req.ip,
-    });
+    const meta = { userAgent: req.headers['user-agent'], ip: req.ip };
+    const { user, tokens } = await this.authService.login(dto, meta);
     this.sessions.setAuthCookies(res, tokens);
+    // Best-effort: falhar em registrar não pode impedir a entrada.
+    await this.securityEvents.record(user.id, 'login', meta);
     return user;
   }
 
@@ -117,7 +117,10 @@ export class AuthController {
 
   @Post('refresh')
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const tokens = await this.sessions.refresh(req.cookies?.[REFRESH_COOKIE]);
+    const tokens = await this.sessions.refresh(req.cookies?.[REFRESH_COOKIE], {
+      userAgent: req.headers['user-agent'],
+      ip: req.ip,
+    });
     this.sessions.setAuthCookies(res, tokens);
     return { message: 'Token renovado' };
   }

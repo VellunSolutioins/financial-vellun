@@ -10,6 +10,7 @@ import { MailModule } from '../mail/mail.module';
 import { PasswordChangeNotifier } from './password-change-notifier.service';
 import { PasswordResetService } from './password-reset.service';
 import { PasswordResetRetentionService } from './password-reset-retention.service';
+import { SessionRetentionService } from './session-retention.service';
 
 @Module({
   imports: [PassportModule, JwtModule.register({}), WhatsappLinkModule, MailModule],
@@ -19,6 +20,7 @@ import { PasswordResetRetentionService } from './password-reset-retention.servic
     SessionService,
     PasswordResetService,
     PasswordResetRetentionService,
+    SessionRetentionService,
     PasswordChangeNotifier,
     JwtStrategy,
   ],

@@ -119,7 +119,7 @@ const navItems: Record<
 };
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  const { user, loading, logout, subscriptionAccess, features } = useAuth();
+  const { user, loading, logout, subscriptionAccess, features, sessionExpired } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -153,7 +153,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (loading) return;
     if (!user) {
-      router.push('/login');
+      // Sessão que acabou com o app aberto: o login explica por que voltou.
+      router.push(sessionExpired ? '/login?sessao=expirada' : '/login');
       return;
     }
     // Profile-based area isolation: individual users cannot access /app/empresa/*
@@ -162,7 +163,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     } else if (user.profileType === 'business' && pathname.startsWith('/app/pessoal/dashboard')) {
       router.push('/app/empresa/dashboard');
     }
-  }, [user, loading, router, pathname]);
+  }, [user, loading, router, pathname, sessionExpired]);
 
   // Funcionalidade desligada no /ops: a rota não abre nem pela URL. O efeito
   // acima leva o perfil empresarial ao dashboard dele. A proteção dos dados em

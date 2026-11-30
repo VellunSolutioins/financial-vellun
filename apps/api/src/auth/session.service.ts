@@ -7,6 +7,7 @@ import { CookieOptions, Request, Response } from 'express';
 import { CSRF_COOKIE, issueCsrfCookie } from '../common/csrf.util';
 import { randomToken, safeEqual, sha256Hex } from '../common/crypto.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { SecurityEventsService } from '../security-events/security-events.service';
 
 export const ACCESS_COOKIE = 'access_token';
 export const REFRESH_COOKIE = 'refresh_token';
@@ -25,6 +26,38 @@ const ABSOLUTE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const ROTATION_GRACE_MS = 60 * 1000;
 
 const USER_AGENT_MAX = 255;
+
+/**
+ * Quanto tempo uma sessão encerrada (revogada ou vencida) fica guardada antes
+ * de ser apagada. A folga mantém o rastro de uma revogação por reuso para
+ * investigar; depois disso, IP e navegador não têm mais para que ficar.
+ */
+export const ENDED_SESSION_RETENTION_DAYS = 30;
+
+/** Tamanho mínimo dos segredos de assinatura (HS256 pede 256 bits de chave). */
+export const MIN_SECRET_LENGTH = 32;
+
+/**
+ * Confere os segredos da sessão na subida da API: curtos demais, eles podem ser
+ * descobertos por força bruta offline a partir de um token qualquer; iguais, um
+ * access token passaria por refresh token a menos da checagem de `typ`. Falha
+ * alto (a API não sobe) em vez de rodar com segredo fraco.
+ */
+export function assertSessionSecrets(accessSecret: string, refreshSecret: string): void {
+  const problems: string[] = [];
+  if (accessSecret.length < MIN_SECRET_LENGTH) {
+    problems.push(`JWT_SECRET precisa ter pelo menos ${MIN_SECRET_LENGTH} caracteres`);
+  }
+  if (refreshSecret.length < MIN_SECRET_LENGTH) {
+    problems.push(`JWT_REFRESH_SECRET precisa ter pelo menos ${MIN_SECRET_LENGTH} caracteres`);
+  }
+  if (accessSecret === refreshSecret) {
+    problems.push('JWT_SECRET e JWT_REFRESH_SECRET precisam ser diferentes');
+  }
+  if (problems.length > 0) {
+    throw new Error(`Segredos de sessão inválidos: ${problems.join('; ')}.`);
+  }
+}
 
 interface AccessPayload {
   sub: string;
@@ -73,7 +106,15 @@ export class SessionService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
-  ) {}
+    private readonly securityEvents: SecurityEventsService,
+  ) {
+    // Na construção, que acontece na subida da API: segredo fraco nem chega a
+    // assinar o primeiro token.
+    assertSessionSecrets(
+      this.config.getOrThrow<string>('JWT_SECRET'),
+      this.config.getOrThrow<string>('JWT_REFRESH_SECRET'),
+    );
+  }
 
   // ── Emissão ──────────────────────────────────────────────────────────────
 
@@ -100,7 +141,7 @@ export class SessionService {
    * Gira o refresh token. Lança `UnauthorizedException` para token inválido,
    * sessão encerrada ou reutilização detectada.
    */
-  async refresh(refreshToken: string | undefined): Promise<IssuedTokens> {
+  async refresh(refreshToken: string | undefined, meta: SessionMeta = {}): Promise<IssuedTokens> {
     const payload = await this.verifyRefresh(refreshToken);
     const session = await this.prisma.userSession.findUnique({ where: { id: payload.sid } });
     const now = new Date();
@@ -151,6 +192,13 @@ export class SessionService {
 
     await this.revokeSession(session.id);
     this.logger.warn(`Reutilização de refresh token detectada; sessão ${session.id} revogada`);
+    // Na trilha da conta: é o sinal mais forte de token roubado que a API tem.
+    // IP e navegador são de quem apresentou o token antigo (o dono ou o ladrão).
+    await this.securityEvents.record(session.userId, 'session_reuse_detected', {
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      metadata: { sessionId: session.id },
+    });
     throw new UnauthorizedException('Sessão encerrada');
   }
 
@@ -233,6 +281,22 @@ export class SessionService {
       }
     }
     return null;
+  }
+
+  // ── Retenção ─────────────────────────────────────────────────────────────
+
+  /**
+   * Apaga as sessões encerradas há mais de {@link ENDED_SESSION_RETENTION_DAYS}
+   * dias (docs/011-retencao-e-backups.md). Uma sessão termina quando é
+   * revogada ou quando vence; `expiresAt` nunca passa do prazo absoluto, então
+   * basta olhar as duas datas. Sessões ativas nunca entram.
+   */
+  async purgeEnded(now = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - ENDED_SESSION_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+    const { count } = await this.prisma.userSession.deleteMany({
+      where: { OR: [{ revokedAt: { lt: cutoff } }, { expiresAt: { lt: cutoff } }] },
+    });
+    return count;
   }
 
   // ── Cookies ──────────────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 
-import { SessionService } from './session.service';
+import { SessionService, assertSessionSecrets } from './session.service';
 
 interface SessionRow {
   id: string;
@@ -61,6 +61,23 @@ function createPrismaFake() {
       }
       return { count };
     }),
+    // Só o formato usado por `purgeEnded`: OR de `revokedAt`/`expiresAt` com `lt`.
+    deleteMany: jest.fn(async ({ where }: any) => {
+      let count = 0;
+      for (const row of [...rows.values()]) {
+        const hit = (where.OR as Array<Record<string, { lt: Date }>>).some((cond) =>
+          Object.entries(cond).some(([key, { lt }]) => {
+            const value = (row as any)[key] as Date | null;
+            return value !== null && value.getTime() < lt.getTime();
+          }),
+        );
+        if (hit) {
+          rows.delete(row.id);
+          count++;
+        }
+      }
+      return { count };
+    }),
   };
 
   return { rows, prisma: { userSession } };
@@ -73,9 +90,12 @@ function createService() {
       ({ JWT_SECRET: 'x'.repeat(32), JWT_REFRESH_SECRET: 'y'.repeat(32) })[key],
   };
   const jwt = new JwtService({});
-  const service = new SessionService(prisma as any, jwt, config as any);
-  return { service, rows, jwt };
+  const securityEvents = { record: jest.fn().mockResolvedValue(undefined) };
+  const service = new SessionService(prisma as any, jwt, config as any, securityEvents as any);
+  return { service, rows, jwt, securityEvents };
 }
+
+const DAY = 24 * 60 * 60 * 1000;
 
 describe('SessionService', () => {
   it('login cria sessão e o access token é aceito', async () => {
@@ -109,21 +129,28 @@ describe('SessionService', () => {
   });
 
   it('refresh gira o token: o novo funciona e o antigo não', async () => {
-    const { service, rows } = createService();
+    const { service, rows, securityEvents } = createService();
     const first = await service.createSession('user-1');
 
     const second = await service.refresh(first.refreshToken!);
     expect(second.refreshToken).toBeTruthy();
     expect(second.refreshToken).not.toBe(first.refreshToken);
+    expect(securityEvents.record).not.toHaveBeenCalled();
 
     // Passada a janela de tolerância, o token antigo é reutilização.
     const [row] = rows.values();
     row.rotatedAt = new Date(Date.now() - 5 * 60 * 1000);
 
-    await expect(service.refresh(first.refreshToken!)).rejects.toBeInstanceOf(
-      UnauthorizedException,
-    );
+    await expect(
+      service.refresh(first.refreshToken!, { ip: '203.0.113.9', userAgent: 'curl' }),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(row.revokedAt).not.toBeNull();
+    // A reutilização fica na trilha da conta, com a origem de quem a tentou.
+    expect(securityEvents.record).toHaveBeenCalledWith('user-1', 'session_reuse_detected', {
+      ip: '203.0.113.9',
+      userAgent: 'curl',
+      metadata: { sessionId: row.id },
+    });
     // A reutilização derruba a sessão inteira, inclusive o token legítimo.
     await expect(service.refresh(second.refreshToken!)).rejects.toBeInstanceOf(
       UnauthorizedException,
@@ -131,7 +158,7 @@ describe('SessionService', () => {
   });
 
   it('duas abas renovando juntas não derrubam a sessão', async () => {
-    const { service, rows } = createService();
+    const { service, rows, securityEvents } = createService();
     const first = await service.createSession('user-1');
 
     await service.refresh(first.refreshToken!);
@@ -141,6 +168,31 @@ describe('SessionService', () => {
     expect(concurrent.refreshToken).toBeNull();
     const [row] = rows.values();
     expect(row.revokedAt).toBeNull();
+    // A janela de tolerância não é reuso: nada na trilha.
+    expect(securityEvents.record).not.toHaveBeenCalled();
+  });
+
+  it('purgeEnded apaga só as sessões encerradas há mais de 30 dias', async () => {
+    const { service, rows } = createService();
+    const now = new Date('2026-12-01T12:00:00Z');
+    const at = (daysAgo: number) => new Date(now.getTime() - daysAgo * DAY);
+    const make = async (patch: Partial<{ expiresAt: Date; revokedAt: Date | null }>) => {
+      await service.createSession('user-1');
+      const row = [...rows.values()].at(-1)!;
+      Object.assign(row, { expiresAt: new Date(now.getTime() + DAY), ...patch });
+      return row.id;
+    };
+
+    const active = await make({});
+    const expiredRecently = await make({ expiresAt: at(10) });
+    const expiredLongAgo = await make({ expiresAt: at(40) });
+    const revokedRecently = await make({ revokedAt: at(10) });
+    const revokedLongAgo = await make({ revokedAt: at(40) });
+
+    await expect(service.purgeEnded(now)).resolves.toBe(2);
+    expect([...rows.keys()].sort()).toEqual([active, expiredRecently, revokedRecently].sort());
+    expect(rows.has(expiredLongAgo)).toBe(false);
+    expect(rows.has(revokedLongAgo)).toBe(false);
   });
 
   it('não renova depois do prazo absoluto', async () => {
@@ -174,6 +226,33 @@ describe('SessionService', () => {
     await expect(service.validateAccess(jwt.decode(b.accessToken) as any)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
+  });
+
+  describe('segredos da sessão', () => {
+    const strong = (c: string) => c.repeat(32);
+
+    it('aceita segredos de 32+ caracteres e diferentes', () => {
+      expect(() => assertSessionSecrets(strong('a'), strong('b'))).not.toThrow();
+    });
+
+    it('recusa segredo curto', () => {
+      expect(() => assertSessionSecrets('curto', strong('b'))).toThrow(/JWT_SECRET/);
+      expect(() => assertSessionSecrets(strong('a'), 'curto')).toThrow(/JWT_REFRESH_SECRET/);
+    });
+
+    it('recusa os dois iguais', () => {
+      expect(() => assertSessionSecrets(strong('a'), strong('a'))).toThrow(/diferentes/);
+    });
+
+    it('a API não sobe com segredo fraco', () => {
+      const config = {
+        getOrThrow: (key: string) =>
+          ({ JWT_SECRET: 'curto', JWT_REFRESH_SECRET: strong('y') })[key],
+      };
+      expect(
+        () => new SessionService({} as any, new JwtService({}), config as any, {} as any),
+      ).toThrow(/Segredos de sessão inválidos/);
+    });
   });
 
   it('logout encontra a sessão mesmo com o access token expirado', async () => {
