@@ -99,12 +99,16 @@ async function request<T>(path: string, options?: RequestInit, retry = true): Pr
   });
 
   // Access token expirado: tenta renovar via refresh_token e refaz a chamada uma vez.
-  if (res.status === 401 && !NO_REFRESH_PATHS.some((p) => path.startsWith(p))) {
-    if (retry && (await tryRefresh())) {
+  if (res.status === 401 && retry && !NO_REFRESH_PATHS.some((p) => path.startsWith(p))) {
+    if (await tryRefresh()) {
       return request<T>(path, options, false);
     }
-    // Nem renovando: a sessão acabou. Quem decide o que fazer é o AuthProvider
-    // (só age se havia alguém logado; visitante das páginas públicas, não).
+    // A renovação falhou: a sessão acabou. Quem decide o que fazer é o
+    // AuthProvider (só age se havia alguém logado; visitante, não).
+    //
+    // Um 401 da chamada **repetida**, com a sessão recém-renovada, não é fim de
+    // sessão: a API também responde 401 a "senha atual incorreta". Esse volta
+    // como erro comum, para a tela mostrar.
     notifySessionExpired();
   }
 
@@ -136,6 +140,8 @@ async function request<T>(path: string, options?: RequestInit, retry = true): Pr
     throw new ApiClientError(err.statusCode, err.message, err.error, err.code, err.errors);
   }
 
+  // 204 não tem corpo: `res.json()` lançaria, e a ação que deu certo pareceria erro.
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 

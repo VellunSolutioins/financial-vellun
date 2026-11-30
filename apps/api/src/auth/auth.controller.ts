@@ -1,15 +1,20 @@
 import {
+  BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
+  NotFoundException,
+  Param,
+  ParseUUIDPipe,
   Post,
   Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { ApiCookieAuth, ApiTags } from '@nestjs/swagger';
+import { ApiCookieAuth, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Request, Response } from 'express';
 import { issueCsrfCookie } from '../common/csrf.util';
@@ -19,6 +24,8 @@ import { LoginDto } from './dto/login.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { RevertEmailChangeDto } from './dto/revert-email-change.dto';
+import { SessionSummaryDto } from './dto/session-summary.dto';
+import { describeUserAgent } from './user-agent.util';
 import { EmailChangeService } from './email-change.service';
 import { PasswordResetService } from './password-reset.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -83,6 +90,53 @@ export class AuthController {
     });
     this.sessions.clearAuthCookies(res);
     return { message: 'Todas as sessões foram encerradas' };
+  }
+
+  /**
+   * Aparelhos conectados à conta, para "Minha Conta". Leva só o resumo do
+   * navegador e do sistema; IP e `User-Agent` bruto não saem daqui.
+   */
+  @ApiCookieAuth()
+  @ApiOkResponse({ type: SessionSummaryDto, isArray: true })
+  @UseGuards(JwtAuthGuard)
+  @Get('sessions')
+  async listSessions(@Req() req: Request): Promise<SessionSummaryDto[]> {
+    const user = req.user as AuthenticatedUser;
+    const sessions = await this.sessions.listActive(user.id);
+    return sessions.map((session) => ({
+      id: session.id,
+      ...describeUserAgent(session.userAgent),
+      createdAt: session.createdAt,
+      lastUsedAt: session.lastUsedAt,
+      persistent: session.persistent,
+      current: session.id === user.sessionId,
+    }));
+  }
+
+  /**
+   * Desconecta um aparelho da lista. O deste navegador sai por "Sair" (que
+   * também apaga os cookies), não por aqui.
+   */
+  @ApiCookieAuth()
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Delete('sessions/:id')
+  async revokeSession(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request,
+  ): Promise<void> {
+    const user = req.user as AuthenticatedUser;
+    if (id === user.sessionId) {
+      throw new BadRequestException('Para sair deste aparelho, use "Sair".');
+    }
+    if (!(await this.sessions.revokeOwnSession(user.id, id))) {
+      throw new NotFoundException('Este aparelho já foi desconectado.');
+    }
+    await this.securityEvents.record(user.id, 'session_revoked', {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+      metadata: { sessionId: id },
+    });
   }
 
   /**

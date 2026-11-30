@@ -321,6 +321,26 @@ describe('AuthService', () => {
       expect(securityEvents.record).toHaveBeenCalledTimes(LOGIN_MAX_FAILURES);
     });
 
+    it('rajada simultânea: só as primeiras tentativas chegam a comparar a senha', async () => {
+      const { prisma, securityEvents, service } = createMocks();
+      prisma.user.findFirst.mockResolvedValue(
+        userRow({ passwordHash: await bcrypt.hash(TEST_PASSWORD, 4) }),
+      );
+      const wrong = { email: 'joao@example.com', password: 'x'.repeat(12) };
+
+      const outcomes = await Promise.allSettled(
+        Array.from({ length: 12 }, () => service.login(wrong)),
+      );
+
+      const statuses = outcomes.map((o) =>
+        o.status === 'rejected' ? (o.reason as { getStatus(): number }).getStatus() : 200,
+      );
+      expect(statuses.filter((s) => s === 401)).toHaveLength(LOGIN_MAX_FAILURES);
+      expect(statuses.filter((s) => s === 429)).toHaveLength(12 - LOGIN_MAX_FAILURES);
+      expect(prisma.user.findFirst).toHaveBeenCalledTimes(LOGIN_MAX_FAILURES);
+      expect(securityEvents.record).toHaveBeenCalledTimes(LOGIN_MAX_FAILURES);
+    });
+
     it('o bloqueio é o mesmo para e-mail sem conta (não revela quem tem cadastro)', async () => {
       const { service } = createMocks();
       const attempt = { email: 'ninguem@example.com', password: TEST_PASSWORD };

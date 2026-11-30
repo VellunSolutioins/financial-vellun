@@ -14,6 +14,7 @@ function createService() {
     mail as any,
     config as any,
     { notify: jest.fn() } as any,
+    { clear: jest.fn() } as any,
   );
   return { prisma, mail, service };
 }

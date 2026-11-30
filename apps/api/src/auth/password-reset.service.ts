@@ -10,6 +10,7 @@ import { webUrl } from '../common/web-url.util';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RequestContext, SecurityEventsService } from '../security-events/security-events.service';
+import { LoginAttemptsService } from './login-attempts.service';
 import { PasswordChangeNotifier } from './password-change-notifier.service';
 import { SessionService } from './session.service';
 
@@ -72,6 +73,7 @@ export class PasswordResetService {
     private readonly mail: MailService,
     private readonly config: ConfigService,
     private readonly notifier: PasswordChangeNotifier,
+    private readonly loginAttempts: LoginAttemptsService,
   ) {}
 
   /**
@@ -201,6 +203,9 @@ export class PasswordResetService {
       metadata: { sessoesEncerradas: done.encerradas },
     });
     this.notifier.notify(done.user, 'reset');
+    // O bloqueio por tentativas manda a pessoa para cá: com a senha nova, ela
+    // precisa conseguir entrar na hora.
+    await this.loginAttempts.clear(done.user.email);
 
     return { message: 'Senha redefinida. Entre com a senha nova.' };
   }

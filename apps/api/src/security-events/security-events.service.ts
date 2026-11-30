@@ -14,6 +14,8 @@ export type SecurityEventType =
   | 'phone_verified'
   | 'phone_unlinked'
   | 'sessions_revoked'
+  /** Uma sessão encerrada pela lista de aparelhos em "Minha Conta". */
+  | 'session_revoked'
   /** Login com senha (uma sessão nova). */
   | 'login'
   /** Senha errada para uma conta que existe (no máximo 5 por janela; ver LoginAttemptsService). */
@@ -54,6 +56,19 @@ export class SecurityEventsService {
 
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Apaga os eventos de acesso com mais de {@link ACCESS_EVENT_RETENTION_DAYS}
+   * dias. O trigger da tabela recusa UPDATE e TRUNCATE, não DELETE: é o que
+   * permite esta retenção e a exclusão de conta.
+   */
+  async purgeAccessEvents(now = new Date()): Promise<number> {
+    const cutoff = new Date(now.getTime() - ACCESS_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+    const { count } = await this.prisma.userSecurityEvent.deleteMany({
+      where: { type: { in: ACCESS_EVENT_TYPES }, createdAt: { lt: cutoff } },
+    });
+    return count;
+  }
+
   async record(
     userId: string,
     type: SecurityEventType,
@@ -81,6 +96,15 @@ export class SecurityEventsService {
     }
   }
 }
+
+/**
+ * Eventos de **acesso**, um por login: guardam IP e navegador, como as sessões,
+ * e saem no mesmo prazo delas (docs/011-retencao-e-backups.md). Os demais
+ * (mudanças de senha, e-mail, telefone, reuso de token) ficam enquanto a conta
+ * existir.
+ */
+export const ACCESS_EVENT_TYPES: SecurityEventType[] = ['login', 'login_failed'];
+export const ACCESS_EVENT_RETENTION_DAYS = 30;
 
 /** `joao.silva@example.com` → `j***@example.com`. A trilha não guarda o e-mail inteiro. */
 export function maskEmail(email: string): string {

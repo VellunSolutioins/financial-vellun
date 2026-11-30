@@ -9,8 +9,22 @@ no item de cookies (Fase 4).
 > - **Fase 1:** implementada no PR #53 (`feat/sessao-fase1`).
 > - **Fase 2:** 2.1 e 2.2 implementadas no PR #54. A 2.3 (opcional) ficou para depois.
 > - **Fase 3:** implementada no PR #55.
-> - **Fase 4:** implementada na branch `feat/sessao-fase4`. **No deploy**, definir
->   `CSRF_COOKIE_DOMAIN=zeloo.app.br` no serviço da API no Railway.
+> - **Fase 4:** implementada no PR #56 (`CSRF_COOKIE_DOMAIN=zeloo.app.br` na API, no Railway).
+> - **Fase 5:** lista de aparelhos conectados implementada na branch `feat/sessao-fase5`. A cidade
+>   pelo IP e o segundo fator ficaram de fora (ver abaixo).
+> - **Revisão das fases 1 a 5** (01/12/2026), corrigida na mesma branch:
+>   - errar a senha atual em Minha Conta desconectava a pessoa (Fase 1): a API responde 401 a
+>     "senha atual incorreta", e o web tratava todo 401 que sobrava depois da renovação como fim de
+>     sessão. Agora só a renovação que falha encerra a sessão no web;
+>   - o limite de login por e-mail (Fase 2) contava a falha depois do bcrypt, e uma rajada
+>     simultânea passava inteira. Agora a tentativa é reservada antes, de forma atômica
+>     (`LoginAttemptsService.consume`);
+>   - redefinir a senha ou usar o "Não fui eu" não liberava o bloqueio de tentativas, embora a
+>     mensagem mandasse a pessoa para lá. Agora libera;
+>   - os eventos `login` e `login_failed` guardavam IP e navegador sem prazo. Agora saem depois de
+>     30 dias, como as sessões (índice novo por tipo e data);
+>   - "Desconectar" (Fase 5) aceitava sessão já vencida, e duas desconexões seguidas podiam trazer
+>     de volta à lista o aparelho desconectado.
 >
 > Ajustes da Fase 1 em relação ao texto abaixo:
 >
@@ -54,7 +68,7 @@ no item de cookies (Fase 4).
 >   ao host da API. Com os dois, a API leria um e o site ecoaria o outro.
 > - A checagem por origem continua como reserva quando falta o token: nada quebra se a variável não
 >   estiver definida.
-> - Teste de ponta a ponta local, com a API desta branch e o site em `app.zeloo.test` /
+> - Teste de ponta a ponta local, com a API da branch e o site em `app.zeloo.test` /
 >   `api.zeloo.test` (mesmo site, como em produção), no lugar do preview: um preview da Vercel é
 >   outro site e não recebe cookies `Lax` da API.
 
@@ -232,10 +246,19 @@ login), e não como padrão silencioso para todos. É o modelo da maioria dos se
    ler e ecoar no cabeçalho. Os cookies de sessão continuam presos à API.
 4. **Teste:** `csrf.guard.spec` e um teste de ponta a ponta no preview com o domínio real.
 
-## Fase 5 — Produto (avaliar depois)
+## Fase 5 — Produto
 
-- **Sessões ativas na tela "Minha conta":** lista (navegador, cidade aproximada pelo IP, último
-  uso) com "encerrar esta sessão". Os dados já existem; depende de 1.1 para a lista não trazer lixo.
+- **Sessões ativas na tela "Minha conta"** (feito): card "Aparelhos conectados" com navegador e
+  sistema ("Chrome no Windows"), último uso aproximado e o tipo de login, "Desconectar" em cada um e
+  "Sair de todos". O deste navegador vem primeiro, marcado, e sai por "Sair".
+  - API: `GET /auth/sessions` (só o resumo do aparelho; IP e `User-Agent` bruto não saem) e
+    `DELETE /auth/sessions/:id` (404 para sessão de outra conta ou já encerrada; evento
+    `session_revoked` na trilha).
+  - **Cidade pelo IP ficou de fora:** exige uma base de geolocalização (ex.: MaxMind GeoLite2, com
+    conta e atualização periódica) ou um serviço externo que receberia o IP de cada pessoa. Para
+    decidir depois, se a lista sem cidade não bastar.
+  - O cliente HTTP do web passou a aceitar resposta 204 (sem corpo); antes, `res.json()` lançava
+    e a ação que deu certo aparecia como erro.
 - **WhatsApp e revogação:** "sair de todos" e redefinir a senha **não** desfazem o vínculo do
   número, e assim fica (decidido em 30/11/2026): o número já foi verificado, e desvinculá-lo é uma
   ação à parte, que pede a senha.

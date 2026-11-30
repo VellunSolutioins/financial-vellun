@@ -12,76 +12,79 @@ function inMemory() {
 }
 
 describe('LoginAttemptsService', () => {
-  it(`bloqueia na ${LOGIN_MAX_FAILURES}ª falha, pelo resto da janela`, async () => {
+  it('numera as tentativas na janela, que conta da primeira', async () => {
     const attempts = inMemory();
     const start = 1_000_000;
 
-    for (let i = 1; i < LOGIN_MAX_FAILURES; i++) {
-      await expect(attempts.recordFailure(EMAIL, start)).resolves.toBe(i);
-      await expect(attempts.blockedFor(EMAIL, start)).resolves.toBe(0);
+    for (let i = 1; i <= LOGIN_MAX_FAILURES; i++) {
+      await expect(attempts.consume(EMAIL, start)).resolves.toMatchObject({ attempt: i });
     }
-    await attempts.recordFailure(EMAIL, start + 60_000);
-
-    // A janela conta da primeira falha, não da última.
-    await expect(attempts.blockedFor(EMAIL, start + 60_000)).resolves.toBe(
-      LOGIN_FAILURE_WINDOW_MS - 60_000,
-    );
-    await expect(attempts.blockedFor(EMAIL, start + LOGIN_FAILURE_WINDOW_MS)).resolves.toBe(0);
+    // A janela não se estende com as tentativas seguintes.
+    await expect(attempts.consume(EMAIL, start + 60_000)).resolves.toEqual({
+      attempt: LOGIN_MAX_FAILURES + 1,
+      retryAfterMs: LOGIN_FAILURE_WINDOW_MS - 60_000,
+    });
+    // Acabada a janela, recomeça.
+    await expect(attempts.consume(EMAIL, start + LOGIN_FAILURE_WINDOW_MS)).resolves.toMatchObject({
+      attempt: 1,
+    });
   });
 
-  it('cada e-mail tem o seu contador', async () => {
+  it('cada e-mail tem o seu contador, sem diferenciar maiúsculas', async () => {
     const attempts = inMemory();
-    for (let i = 0; i < LOGIN_MAX_FAILURES; i++) await attempts.recordFailure(EMAIL);
-
-    await expect(attempts.blockedFor('maria@example.com')).resolves.toBe(0);
+    await attempts.consume(EMAIL);
+    await expect(attempts.consume(' JOAO@example.com')).resolves.toMatchObject({ attempt: 2 });
+    await expect(attempts.consume('maria@example.com')).resolves.toMatchObject({ attempt: 1 });
   });
 
-  it('clear zera as falhas', async () => {
+  it('clear zera as tentativas', async () => {
     const attempts = inMemory();
-    for (let i = 0; i < LOGIN_MAX_FAILURES; i++) await attempts.recordFailure(EMAIL);
+    for (let i = 0; i < LOGIN_MAX_FAILURES; i++) await attempts.consume(EMAIL);
 
     await attempts.clear(EMAIL);
 
-    await expect(attempts.blockedFor(EMAIL)).resolves.toBe(0);
-    await expect(attempts.recordFailure(EMAIL)).resolves.toBe(1);
+    await expect(attempts.consume(EMAIL)).resolves.toMatchObject({ attempt: 1 });
   });
 
-  it('conta no Redis, com a chave pelo hash do e-mail e a janela fixa', async () => {
+  it('conta no Redis numa transação só, com a chave pelo hash do e-mail', async () => {
     const commands: unknown[][] = [];
     const multi = {
       set: (...args: unknown[]) => (commands.push(['set', ...args]), multi),
       incr: (...args: unknown[]) => (commands.push(['incr', ...args]), multi),
+      pttl: (...args: unknown[]) => (commands.push(['pttl', ...args]), multi),
       exec: async () => [
         [null, 'OK'],
         [null, 3],
+        [null, 600_000],
       ],
     };
     const attempts = new LoginAttemptsService({ client: { multi: () => multi } } as any);
 
-    await expect(attempts.recordFailure(EMAIL)).resolves.toBe(3);
+    await expect(attempts.consume(EMAIL)).resolves.toEqual({ attempt: 3, retryAfterMs: 600_000 });
 
-    const [set, incr] = commands;
+    const [set, incr, pttl] = commands;
     expect(set).toEqual(['set', expect.any(String), 0, 'PX', LOGIN_FAILURE_WINDOW_MS, 'NX']);
     expect(incr).toEqual(['incr', set[1]]);
+    expect(pttl).toEqual(['pttl', set[1]]);
     // O Redis não guarda o endereço.
     expect(set[1]).toMatch(/^login-fail:[a-f0-9]{64}$/);
-    expect(String(set[1])).not.toContain('joao');
   });
 
   it('com o Redis fora, cai para a memória sem lançar', async () => {
     const down = new Error('Connection is closed');
-    const client = {
-      multi: () => ({ set: () => ({ incr: () => ({ exec: () => Promise.reject(down) }) }) }),
-      get: () => Promise.reject(down),
-      pttl: () => Promise.reject(down),
-      del: () => Promise.reject(down),
+    const chain = {
+      set: () => chain,
+      incr: () => chain,
+      pttl: () => chain,
+      exec: () => Promise.reject(down),
     };
+    const client = { multi: () => chain, del: () => Promise.reject(down) };
     const attempts = new LoginAttemptsService({ client } as any);
     jest.spyOn((attempts as any).logger, 'warn').mockImplementation(() => undefined);
 
-    for (let i = 0; i < LOGIN_MAX_FAILURES; i++) await attempts.recordFailure(EMAIL);
-
-    await expect(attempts.blockedFor(EMAIL)).resolves.toBeGreaterThan(0);
+    for (let i = 1; i <= LOGIN_MAX_FAILURES + 1; i++) {
+      await expect(attempts.consume(EMAIL)).resolves.toMatchObject({ attempt: i });
+    }
     await expect(attempts.clear(EMAIL)).resolves.toBeUndefined();
   });
 
