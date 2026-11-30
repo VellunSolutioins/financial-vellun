@@ -9,11 +9,15 @@ export type SecurityEventType =
   | 'password_reset_requested'
   | 'password_reset'
   | 'email_changed'
+  /** Link "Não fui eu" usado: o e-mail voltou ao anterior, com senha nova. */
+  | 'email_change_reverted'
   | 'phone_verified'
   | 'phone_unlinked'
   | 'sessions_revoked'
   /** Login com senha (uma sessão nova). */
   | 'login'
+  /** Senha errada para uma conta que existe (no máximo 5 por janela; ver LoginAttemptsService). */
+  | 'login_failed'
   /** Refresh token antigo apresentado fora da janela de tolerância: a sessão foi revogada. */
   | 'session_reuse_detected';
 

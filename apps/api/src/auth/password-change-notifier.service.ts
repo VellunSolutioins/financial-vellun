@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { webUrl } from '../common/web-url.util';
 import { MailService } from '../mail/mail.service';
+import type { PasswordChangeReason } from '../mail/password-changed.template';
 import { WhatsappLinkService } from '../whatsapp-link/whatsapp-link.service';
 
 export interface PasswordChangedUser {
@@ -32,7 +33,7 @@ export class PasswordChangeNotifier {
    * Dispara o aviso sem esperar. A senha já mudou: uma falha de envio não pode
    * virar erro para quem acabou de trocá-la. Ela fica no log e na métrica.
    */
-  notify(user: PasswordChangedUser, reason: 'reset' | 'change'): void {
+  notify(user: PasswordChangedUser, reason: PasswordChangeReason): void {
     void this.send(user, reason).catch((error: unknown) => {
       this.logger.error(
         'Falha ao enviar o aviso de senha alterada',
@@ -44,7 +45,7 @@ export class PasswordChangeNotifier {
   /** Monta e envia o aviso. Separado de `notify` para os testes. */
   async send(
     user: PasswordChangedUser,
-    reason: 'reset' | 'change',
+    reason: PasswordChangeReason,
     changedAt = new Date(),
   ): Promise<void> {
     const base = webUrl(this.config);

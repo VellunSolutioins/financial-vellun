@@ -4,9 +4,13 @@ Data: 30/11/2026. **Base: `main`** depois do merge do PR #52.
 Escopo: sessão do produto (`apps/api/src/auth`, `apps/web`). A sessão do painel `/ops` entra só
 no item de cookies (Fase 4).
 
-> ## Status (30/11/2026): Fase 1 implementada na branch `feat/sessao-fase1`
+> ## Status (30/11/2026)
 >
-> Ajustes em relação ao texto abaixo:
+> - **Fase 1:** implementada no PR #53 (`feat/sessao-fase1`).
+> - **Fase 2:** 2.1 e 2.2 implementadas na branch `feat/sessao-fase2`, que parte da Fase 1. A 2.3
+>   (opcional) ficou para depois.
+>
+> Ajustes da Fase 1 em relação ao texto abaixo:
 >
 > - **1.1:** a sessão conta como encerrada pela data de `revokedAt` ou de `expiresAt` (esta nunca
 >   passa do prazo absoluto). A migration `20261130120000_user_sessions_retention_indexes`
@@ -18,6 +22,16 @@ no item de cookies (Fase 4).
 >   valores de `JWT_SECRET` e `JWT_REFRESH_SECRET` no Railway foram conferidos em 2026-11-30 (32+
 >   caracteres e diferentes). Se algum mudar e não passar, o deploy novo não sobe (a versão
 >   anterior continua no ar).
+>
+> Ajustes da Fase 2:
+>
+> - **2.1:** só avisar o e-mail antigo não bastava. Depois da troca, o "Esqueci minha senha" manda o
+>   link para o endereço novo, e o antigo não aponta mais para conta nenhuma: quem perdeu a conta
+>   ficava sem saída. O aviso agora traz o link **"Não fui eu"** (decidido em 30/11/2026), descrito
+>   na 2.1.
+> - **2.2:** o limite conta em memória quando o Redis falha ou não está configurado, como o rate
+>   limit. O `login_failed` guarda o número da tentativa e é gravado sem esperar, para o tempo da
+>   resposta não diferenciar conta existente de inexistente.
 
 ## Contexto
 
@@ -130,9 +144,17 @@ login), e não como padrão silencioso para todos. É o modelo da maioria dos se
   (`PasswordChangeNotifier`): "o e-mail da sua conta mudou para j\*\*\*@…; se não foi você,
   redefina a senha".
 - **Sem confirmação do endereço novo** (decidido em 30/11/2026): a troca continua valendo na hora,
-  como hoje. O aviso ao endereço antigo fecha o caso principal, porque a pessoa fica sabendo e pode
-  redefinir a senha.
-- **Teste:** unitário do aviso (destino = e-mail antigo, novo mascarado); integração da troca.
+  como hoje.
+- **Link "Não fui eu"** no aviso (decidido em 30/11/2026), de uso único e válido por 7 dias
+  (`email_change_revert_tokens`, só o hash). A tela `/recuperar-conta` pede uma senha nova; ao
+  salvar, a conta volta ao e-mail antigo, todas as sessões caem e os links "Não fui eu" da conta
+  somem, inclusive os que foram para o endereço de quem trocou. Uma segunda troca não invalida o
+  link da primeira.
+- **Reserva do e-mail antigo:** enquanto o link vale, o endereço antigo não pode ser cadastrado nem
+  posto em outra conta. Sem isso, o invasor ocuparia o endereço e o link não teria para onde
+  devolver a conta.
+- **Teste:** unitário do aviso (destino = e-mail antigo, novo mascarado); integração da troca e do
+  "Não fui eu" (duas trocas do invasor, link usado, link vencido).
 
 ### 2.2 Login: limite por conta e tempo constante
 
@@ -198,7 +220,7 @@ login), e não como padrão silencioso para todos. É o modelo da maioria dos se
 
 Tomadas em 30/11/2026:
 
-1. **Fase 2.1:** só avisar o e-mail antigo; o novo não precisa de confirmação.
+1. **Fase 2.1:** avisar o e-mail antigo, com o link "Não fui eu"; o novo não precisa de confirmação.
 2. **Fase 3:** 2 h de inatividade e 12 h no máximo sem "Manter conectado"; checkbox desmarcado.
 3. **Fase 5:** redefinir a senha **não** desvincula o WhatsApp.
 4. **Fase 4:** o endereço `financial-vellun-web.vercel.app` foi desligado. Desde 30/11/2026 a Vercel

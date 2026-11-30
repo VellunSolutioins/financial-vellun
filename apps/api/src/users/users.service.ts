@@ -14,6 +14,7 @@ import { normalizeEmail } from '../common/email.util';
 import { fieldConflict } from '../common/field-errors';
 import { SessionService } from '../auth/session.service';
 import { PasswordChangeNotifier } from '../auth/password-change-notifier.service';
+import { EmailChangeService } from '../auth/email-change.service';
 import {
   RequestContext,
   SecurityEventsService,
@@ -27,6 +28,7 @@ export class UsersService {
     private sessions: SessionService,
     private securityEvents: SecurityEventsService,
     private passwordChangeNotifier: PasswordChangeNotifier,
+    private emailChange: EmailChangeService,
   ) {}
 
   async getProfile(userId: string) {
@@ -142,12 +144,15 @@ export class UsersService {
         const emailOwner = await this.prisma.user.findFirst({
           where: { email: { equals: email, mode: 'insensitive' }, id: { not: userId } },
         });
-        if (emailOwner) throw fieldConflict('email', 'Email já cadastrado');
+        // Reservado: é o e-mail antigo de outra conta, que ainda pode desfazer a troca.
+        if (emailOwner || (await this.emailChange.isReserved(email, userId))) {
+          throw fieldConflict('email', 'Email já cadastrado');
+        }
         emailAnterior = current.email;
       }
     }
 
-    const atualizado = await this.prisma.$transaction(async (tx) => {
+    const { user: atualizado, revertToken } = await this.prisma.$transaction(async (tx) => {
       const user = await tx.user.update({
         where: { id: userId },
         data: {
@@ -179,16 +184,26 @@ export class UsersService {
         },
       });
       // Com o e-mail trocado, um link de redefinição enviado ao endereço antigo
-      // não pode continuar valendo.
-      if (emailAnterior) await tx.passwordResetToken.deleteMany({ where: { userId } });
-      return user;
+      // não pode continuar valendo. Ele recebe, no lugar, o link "Não fui eu".
+      let revertToken: string | null = null;
+      if (emailAnterior) {
+        await tx.passwordResetToken.deleteMany({ where: { userId } });
+        revertToken = await this.emailChange.issueRevertToken(tx, userId, emailAnterior);
+      }
+      return { user, revertToken };
     });
 
-    if (emailAnterior) {
+    if (emailAnterior && revertToken) {
       // Só o mascarado: a trilha diz o que mudou sem virar uma lista de e-mails.
       await this.securityEvents.record(userId, 'email_changed', {
         ...context,
         metadata: { de: maskEmail(emailAnterior), para: maskEmail(atualizado.email) },
+      });
+      this.emailChange.notify({
+        previousEmail: emailAnterior,
+        newEmail: atualizado.email,
+        name: atualizado.name,
+        token: revertToken,
       });
     }
 

@@ -12,7 +12,7 @@ import { useToast } from '@/components/ui/toast';
 import { textLink } from '@/components/marketing/styles';
 import { useAuth } from '@/contexts/auth-context';
 import { ApiClientError } from '@/lib/api-client';
-import { resetPassword } from '@/lib/auth';
+import { resetPassword, revertEmailChange } from '@/lib/auth';
 import { apiErrorMessages } from './api-errors';
 import { FormAlert } from './form-alert';
 import { FormField, fieldControlClass } from './form-field';
@@ -30,6 +30,46 @@ const schema = z
     path: ['confirmPassword'],
   });
 type FormData = z.infer<typeof schema>;
+
+/**
+ * As duas telas que trocam a senha por um link de e-mail:
+ * - `reset`: "Esqueci minha senha" (`/redefinir-senha`);
+ * - `revert-email`: "Não fui eu" do aviso de e-mail trocado (`/recuperar-conta`),
+ *   que também devolve a conta ao e-mail antigo.
+ */
+export type PasswordLinkMode = 'reset' | 'revert-email';
+
+const MODES: Record<
+  PasswordLinkMode,
+  {
+    title: string;
+    intro: string;
+    submit: (data: { token: string; newPassword: string }) => Promise<unknown>;
+    success: string;
+    invalidLink: string;
+    retry: { href: string; label: string };
+  }
+> = {
+  reset: {
+    title: 'Criar senha nova',
+    intro: 'Ao salvar, você sai da conta em todos os aparelhos e entra de novo com a senha nova.',
+    submit: resetPassword,
+    success: 'Senha redefinida! Entre com a senha nova.',
+    invalidLink:
+      'Abra de novo o link que enviamos por e-mail. Se ele já expirou ou já foi usado, peça um novo: cada link vale por pouco tempo e só funciona uma vez.',
+    retry: { href: '/esqueci-senha', label: 'Pedir um novo link' },
+  },
+  'revert-email': {
+    title: 'Recuperar sua conta',
+    intro:
+      'A conta volta para este e-mail. Crie uma senha nova: quem trocou o e-mail conhece a antiga. Ao salvar, a conta é desconectada de todos os aparelhos.',
+    submit: revertEmailChange,
+    success: 'Conta recuperada! Entre com o seu e-mail e a senha nova.',
+    invalidLink:
+      'Abra de novo o link do aviso que enviamos ao seu e-mail. Ele só funciona uma vez e vale por 7 dias. Se você já o usou, a conta já voltou para o seu e-mail: entre com a senha que criou.',
+    retry: { href: '/login', label: 'Ir para o login' },
+  },
+};
 
 /**
  * Token do link (`/redefinir-senha#token=…`). Ele vem no fragmento, que o
@@ -65,29 +105,32 @@ function useTokenFromHash(): string | null {
   return token;
 }
 
-function InvalidLink({ message }: { message?: string }) {
+function InvalidLink({ mode, message }: { mode: PasswordLinkMode; message?: string }) {
+  const { invalidLink, retry } = MODES[mode];
   return (
     <div className="mx-auto w-full max-w-[420px]">
       <LinkIcon aria-hidden className="h-10 w-10 text-danger" />
       <h1 className="mt-4 text-3xl font-bold tracking-tight text-ink">Link inválido</h1>
       <p className="mt-3 text-base text-ink-muted" role="alert">
-        {message ??
-          'Abra de novo o link que enviamos por e-mail. Se ele já expirou ou já foi usado, peça um novo: cada link vale por pouco tempo e só funciona uma vez.'}
+        {message ?? invalidLink}
       </p>
       <Button asChild size="xl" className="mt-8 w-full hover:bg-primary-hover">
-        <Link href="/esqueci-senha">Pedir um novo link</Link>
+        <Link href={retry.href}>{retry.label}</Link>
       </Button>
-      <p className="mt-4 text-center text-base text-ink-muted">
-        <Link href="/login" className={textLink}>
-          Voltar para o login
-        </Link>
-      </p>
+      {retry.href !== '/login' && (
+        <p className="mt-4 text-center text-base text-ink-muted">
+          <Link href="/login" className={textLink}>
+            Voltar para o login
+          </Link>
+        </p>
+      )}
     </div>
   );
 }
 
-/** Nova senha a partir do link do e-mail (`/redefinir-senha#token=…`). */
-export function ResetPasswordForm() {
+/** Nova senha a partir de um link de e-mail (`#token=…`); ver `PasswordLinkMode`. */
+export function ResetPasswordForm({ mode = 'reset' }: { mode?: PasswordLinkMode }) {
+  const copy = MODES[mode];
   const router = useRouter();
   const toast = useToast();
   const { setUser } = useAuth();
@@ -107,19 +150,19 @@ export function ResetPasswordForm() {
 
   // Antes de ler o fragmento, nada: evita piscar a tela de link inválido.
   if (token === null) return null;
-  if (!TOKEN_PATTERN.test(token)) return <InvalidLink />;
-  if (linkError) return <InvalidLink message={linkError} />;
+  if (!TOKEN_PATTERN.test(token)) return <InvalidLink mode={mode} />;
+  if (linkError) return <InvalidLink mode={mode} message={linkError} />;
 
   const busy = isSubmitting || redirecting;
 
   const onSubmit = async (data: FormData) => {
     setFormErrors([]);
     try {
-      await resetPassword({ token, newPassword: data.newPassword });
+      await copy.submit({ token, newPassword: data.newPassword });
       // A troca encerra todas as sessões, inclusive a deste navegador.
       setUser(null);
       setRedirecting(true);
-      toast.success('Senha redefinida! Entre com a senha nova.');
+      toast.success(copy.success);
       router.replace('/login');
     } catch (e) {
       if (e instanceof ApiClientError) {
@@ -140,10 +183,8 @@ export function ResetPasswordForm() {
 
   return (
     <div className="mx-auto w-full max-w-[420px]">
-      <h1 className="text-3xl font-bold tracking-tight text-ink">Criar senha nova</h1>
-      <p className="mt-2 text-base text-ink-muted">
-        Ao salvar, você sai da conta em todos os aparelhos e entra de novo com a senha nova.
-      </p>
+      <h1 className="text-3xl font-bold tracking-tight text-ink">{copy.title}</h1>
+      <p className="mt-2 text-base text-ink-muted">{copy.intro}</p>
 
       <form noValidate onSubmit={handleSubmit(onSubmit)} className="mt-8 space-y-5">
         <FormField

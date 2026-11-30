@@ -46,7 +46,8 @@ jobs:
     # modelo financeiro — docs/adrs/0018) só rodam com um banco de verdade.
     # Localmente são pulados sem `SELECTED_FEATURES_TEST_DATABASE_URL`; aqui o
     # banco existe, então eles rodam. O nome termina em `_validation`, como o
-    # guarda dos testes exige, e o banco é descartado com o job.
+    # guarda dos testes exige, e o banco é descartado com o job. O Redis serve
+    # ao limite de login por e-mail (`LOGIN_ATTEMPTS_TEST_REDIS_URL`).
     services:
       postgres:
         image: postgres:16-alpine
@@ -58,7 +59,14 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U vellun"
           --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
+      LOGIN_ATTEMPTS_TEST_REDIS_URL: redis://localhost:6379/0
       PGUSER: vellun
       PGPASSWORD: ci-only-password
       PGDATABASE: financial_vellun_validation

@@ -5,7 +5,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 // Endpoints de autenticação não devem disparar refresh-em-401:
 // - login/register: 401 = credenciais inválidas (deve aparecer ao usuário);
 // - refresh/logout: 401 = sessão realmente encerrada;
-// - forgot/reset-password: rotas públicas, não dependem de sessão.
+// - forgot/reset-password e "Não fui eu": rotas públicas, não dependem de sessão.
 const NO_REFRESH_PATHS = [
   '/auth/login',
   '/auth/register',
@@ -13,6 +13,7 @@ const NO_REFRESH_PATHS = [
   '/auth/logout',
   '/auth/forgot-password',
   '/auth/reset-password',
+  '/auth/email-change/revert',
 ];
 
 export class ApiClientError extends Error {
