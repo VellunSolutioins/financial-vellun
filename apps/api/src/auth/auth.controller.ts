@@ -53,7 +53,10 @@ export class AuthController {
     const { user, tokens } = await this.authService.login(dto, meta);
     this.sessions.setAuthCookies(res, tokens);
     // Best-effort: falhar em registrar não pode impedir a entrada.
-    await this.securityEvents.record(user.id, 'login', meta);
+    await this.securityEvents.record(user.id, 'login', {
+      ...meta,
+      metadata: { manterConectado: tokens.persistent },
+    });
     return user;
   }
 

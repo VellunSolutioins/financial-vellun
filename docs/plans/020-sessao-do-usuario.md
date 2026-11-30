@@ -7,8 +7,8 @@ no item de cookies (Fase 4).
 > ## Status (30/11/2026)
 >
 > - **Fase 1:** implementada no PR #53 (`feat/sessao-fase1`).
-> - **Fase 2:** 2.1 e 2.2 implementadas na branch `feat/sessao-fase2`, que parte da Fase 1. A 2.3
->   (opcional) ficou para depois.
+> - **Fase 2:** 2.1 e 2.2 implementadas no PR #54. A 2.3 (opcional) ficou para depois.
+> - **Fase 3:** implementada na branch `feat/sessao-fase3`.
 >
 > Ajustes da Fase 1 em relação ao texto abaixo:
 >
@@ -32,6 +32,16 @@ no item de cookies (Fase 4).
 > - **2.2:** o limite conta em memória quando o Redis falha ou não está configurado, como o rate
 >   limit. O `login_failed` guarda o número da tentativa e é gravado sem esperar, para o tempo da
 >   resposta não diferenciar conta existente de inexistente.
+>
+> Ajustes da Fase 3:
+>
+> - Os prazos não ficam gravados na sessão: saem da coluna `persistent` (`SESSION_LIFETIMES` em
+>   `session.service.ts`). A migration `20261201130000_user_sessions_persistent` cria a coluna com
+>   padrão `true`, e as sessões existentes continuam como estavam.
+> - Sem "Manter conectado", o cookie do access token também é de sessão, e não só o do refresh:
+>   reabrir o navegador nos 15 minutos do access token não devolve a conta. O refresh token assinado
+>   vence junto com a inatividade do tipo (2 h ou 7 dias).
+> - O evento `login` na trilha guarda `manterConectado`.
 
 ## Contexto
 

@@ -169,7 +169,7 @@ export class AuthService implements OnModuleInit {
     await this.loginAttempts.clear(email);
 
     const [tokens, whatsappVerified] = await Promise.all([
-      this.sessions.createSession(user.id, meta),
+      this.sessions.createSession(user.id, meta, { persistent: dto.remember === true }),
       this.whatsappLink.hasLinkedPhone(user.id),
     ]);
     const { passwordHash: _, ...result } = user;

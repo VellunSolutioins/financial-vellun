@@ -296,6 +296,10 @@ model UserSession {
   ip                String?
   createdAt         DateTime  @default(now()) @map("created_at")
   lastUsedAt        DateTime  @default(now()) @map("last_used_at")
+  // "Manter conectado": 7 dias de inatividade e 30 no máximo, com cookie que
+  // sobrevive ao fechar o navegador. Sem ele, 2 h e 12 h, com cookie de sessão.
+  // As sessões anteriores à opção viraram `true` (ninguém saiu no deploy).
+  persistent        Boolean   @default(true)
   // Expiração deslizante (renovada a cada refresh) e prazo absoluto do login.
   expiresAt         DateTime  @map("expires_at")
   absoluteExpiresAt DateTime  @map("absolute_expires_at")

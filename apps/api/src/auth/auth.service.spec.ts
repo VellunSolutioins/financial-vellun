@@ -240,13 +240,26 @@ describe('AuthService', () => {
         { userAgent: 'jest', ip: '127.0.0.1' },
       );
 
-      expect(sessions.createSession).toHaveBeenCalledWith('user-1', {
-        userAgent: 'jest',
-        ip: '127.0.0.1',
-      });
+      expect(sessions.createSession).toHaveBeenCalledWith(
+        'user-1',
+        { userAgent: 'jest', ip: '127.0.0.1' },
+        // Sem "Manter conectado", a sessão é a curta.
+        { persistent: false },
+      );
       expect(result.tokens).toEqual({ accessToken: 'a', refreshToken: 'r' });
       expect(result.user).not.toHaveProperty('passwordHash');
       expect(result.user.whatsappVerified).toBe(false);
+    });
+
+    it('"Manter conectado" pede a sessão persistente', async () => {
+      const { prisma, sessions, service } = createMocks();
+      prisma.user.findFirst.mockResolvedValue(
+        userRow({ passwordHash: await bcrypt.hash(TEST_PASSWORD, 4) }),
+      );
+
+      await service.login({ email: 'joao@example.com', password: TEST_PASSWORD, remember: true });
+
+      expect(sessions.createSession).toHaveBeenCalledWith('user-1', {}, { persistent: true });
     });
 
     it('recusa senha errada sem criar sessão', async () => {
