@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
@@ -31,6 +31,12 @@ export function LoginForm() {
   const [formErrors, setFormErrors] = useState<string[]>([]);
   // Mantém o botão travado entre o login aceito e a troca de página.
   const [redirecting, setRedirecting] = useState(false);
+  // Veio do app porque a sessão acabou (`/login?sessao=expirada`). Lido no
+  // navegador, e não por `useSearchParams`, para a página seguir estática.
+  const [sessionEnded, setSessionEnded] = useState(false);
+  useEffect(() => {
+    setSessionEnded(new URLSearchParams(window.location.search).get('sessao') === 'expirada');
+  }, []);
 
   const {
     register,
@@ -60,6 +66,15 @@ export function LoginForm() {
     <div className="mx-auto w-full max-w-[420px]">
       <h1 className="text-3xl font-bold tracking-tight text-ink">Bem-vindo de volta</h1>
       <p className="mt-2 text-base text-ink-muted">Entre para acompanhar suas finanças.</p>
+
+      {sessionEnded && (
+        <p
+          role="status"
+          className="mt-6 rounded-xl border border-border bg-surface p-3.5 text-sm text-ink"
+        >
+          Sua sessão terminou. Entre de novo para continuar.
+        </p>
+      )}
 
       <form noValidate onSubmit={handleSubmit(onSubmit)} className="mt-8 space-y-5">
         <FormField id="login-email" label="Email" error={errors.email?.message}>

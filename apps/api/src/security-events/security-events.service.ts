@@ -11,7 +11,11 @@ export type SecurityEventType =
   | 'email_changed'
   | 'phone_verified'
   | 'phone_unlinked'
-  | 'sessions_revoked';
+  | 'sessions_revoked'
+  /** Login com senha (uma sessão nova). */
+  | 'login'
+  /** Refresh token antigo apresentado fora da janela de tolerância: a sessão foi revogada. */
+  | 'session_reuse_detected';
 
 /** Origem da requisição que provocou a mudança. */
 export interface RequestContext {

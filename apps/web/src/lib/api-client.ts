@@ -48,6 +48,18 @@ function readCsrfToken(): string | undefined {
     ?.split('=')[1];
 }
 
+/**
+ * Disparado no `window` quando uma chamada autenticada recebe 401 mesmo depois
+ * de tentar renovar a sessão: ela acabou (sair de todos, senha trocada, prazo
+ * máximo, reuso de token). O `AuthProvider` escuta e leva ao login; sem ele, a
+ * tela ficava aberta mostrando erros até a pessoa recarregar.
+ */
+export const SESSION_EXPIRED_EVENT = 'zeloo-session-expired';
+
+function notifySessionExpired() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+}
+
 // Dedup: um único refresh em voo é compartilhado por requests concorrentes.
 let refreshPromise: Promise<boolean> | null = null;
 
@@ -86,11 +98,13 @@ async function request<T>(path: string, options?: RequestInit, retry = true): Pr
   });
 
   // Access token expirado: tenta renovar via refresh_token e refaz a chamada uma vez.
-  if (res.status === 401 && retry && !NO_REFRESH_PATHS.some((p) => path.startsWith(p))) {
-    const refreshed = await tryRefresh();
-    if (refreshed) {
+  if (res.status === 401 && !NO_REFRESH_PATHS.some((p) => path.startsWith(p))) {
+    if (retry && (await tryRefresh())) {
       return request<T>(path, options, false);
     }
+    // Nem renovando: a sessão acabou. Quem decide o que fazer é o AuthProvider
+    // (só age se havia alguém logado; visitante das páginas públicas, não).
+    notifySessionExpired();
   }
 
   if (!res.ok) {

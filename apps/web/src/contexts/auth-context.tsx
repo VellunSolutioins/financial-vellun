@@ -1,5 +1,6 @@
 'use client';
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { SESSION_EXPIRED_EVENT } from '@/lib/api-client';
 import { type User, getMe, logout as logoutApi } from '@/lib/auth';
 import { type SubscriptionAccess, getSubscription } from '@/lib/billing';
 import { type FeatureFlags, allFeaturesOff, getFeatures } from '@/lib/features';
@@ -11,6 +12,11 @@ interface AuthContextValue {
   subscriptionAccess: SubscriptionAccess | null;
   /** Funcionalidades ligadas no /ops. `null` enquanto carrega (ou sem usuário). */
   features: FeatureFlags | null;
+  /**
+   * A sessão de quem estava logado acabou com o app aberto (a API recusou
+   * mesmo depois de tentar renovar). Volta a `false` no próximo login.
+   */
+  sessionExpired: boolean;
   setUser: (user: User | null) => void;
   refreshSubscriptionAccess: () => Promise<void>;
   refreshFeatures: () => Promise<void>;
@@ -22,6 +28,7 @@ const AuthContext = createContext<AuthContextValue>({
   loading: true,
   subscriptionAccess: null,
   features: null,
+  sessionExpired: false,
   setUser: () => {},
   refreshSubscriptionAccess: async () => {},
   refreshFeatures: async () => {},
@@ -29,10 +36,36 @@ const AuthContext = createContext<AuthContextValue>({
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUserState] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [subscriptionAccess, setSubscriptionAccess] = useState<SubscriptionAccess | null>(null);
   const [features, setFeatures] = useState<FeatureFlags | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  // Login e cadastro entram por aqui: uma sessão nova apaga o aviso da anterior.
+  const setUser = useCallback((next: User | null) => {
+    if (next) setSessionExpired(false);
+    setUserState(next);
+  }, []);
+
+  // O listener abaixo é registrado uma vez; a ref dá a ele o usuário atual.
+  const userRef = useRef<User | null>(null);
+  userRef.current = user;
+
+  // Sessão encerrada com o app aberto: esquece o usuário e o que estava em
+  // memória. O layout do app leva ao login com o aviso. Quem não estava
+  // logado (página pública chamando a API) não é afetado.
+  useEffect(() => {
+    const onExpired = () => {
+      if (!userRef.current) return;
+      clearTransactionsCache();
+      setSubscriptionAccess(null);
+      setSessionExpired(true);
+      setUserState(null);
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, []);
 
   const refreshSubscriptionAccess = useCallback(async () => {
     try {
@@ -89,6 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         subscriptionAccess,
         features,
+        sessionExpired,
         setUser,
         refreshSubscriptionAccess,
         refreshFeatures,
