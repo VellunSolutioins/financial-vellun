@@ -35,8 +35,10 @@ const AUTH_CSRF_EXEMPT_PATHS = new Set(['/auth/login', '/auth/register']);
 
 /**
  * Proteção CSRF para requisições com sessão em cookie. Usa double-submit quando
- * o frontend consegue ler `csrf_token`; em deploy cross-domain (Vercel + API em
- * outro domínio), aceita mutações apenas vindas de uma origem web permitida.
+ * o frontend consegue ler `csrf_token` (em produção, com `CSRF_COOKIE_DOMAIN`);
+ * sem o token, aceita mutações apenas vindas de uma origem web permitida. Os
+ * cookies `SameSite=Lax` já não vão em requisições de terceiros: as duas
+ * checagens são a segunda e a terceira camada.
  */
 @Injectable()
 export class CsrfGuard implements CanActivate {

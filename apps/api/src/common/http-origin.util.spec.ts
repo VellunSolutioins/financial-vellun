@@ -21,11 +21,14 @@ describe('isAllowedWebOrigin', () => {
       expect(isAllowedWebOrigin('https://mais.vellun.com.br')).toBe(true);
     });
 
-    it('aceita o domínio próprio e o endereço antigo da Vercel mesmo sem configuração', () => {
+    it('aceita o domínio próprio mesmo sem configuração', () => {
       delete process.env.WEB_URL;
       delete process.env.WEB_ALLOWED_ORIGINS;
       expect(isAllowedWebOrigin('https://zeloo.app.br')).toBe(true);
-      expect(isAllowedWebOrigin('https://financial-vellun-web.vercel.app')).toBe(true);
+    });
+
+    it('recusa o endereço antigo da Vercel (redirecionado para o domínio próprio)', () => {
+      expect(isAllowedWebOrigin('https://financial-vellun-web.vercel.app')).toBe(false);
     });
 
     it('recusa subdomínio do domínio próprio que não foi configurado', () => {

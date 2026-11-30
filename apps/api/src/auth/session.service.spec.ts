@@ -320,6 +320,50 @@ describe('SessionService', () => {
     });
   });
 
+  describe('cookies em produção', () => {
+    const nodeEnv = process.env.NODE_ENV;
+    const csrfDomain = process.env.CSRF_COOKIE_DOMAIN;
+
+    afterEach(() => {
+      process.env.NODE_ENV = nodeEnv;
+      if (csrfDomain === undefined) delete process.env.CSRF_COOKIE_DOMAIN;
+      else process.env.CSRF_COOKIE_DOMAIN = csrfDomain;
+    });
+
+    it('SameSite=Lax e Secure: site e API são o mesmo site', () => {
+      process.env.NODE_ENV = 'production';
+      const { service } = createService();
+
+      expect(service.cookieOptions).toEqual({ httpOnly: true, sameSite: 'lax', secure: true });
+    });
+
+    it('só o csrf_token leva o domínio compartilhado; os de sessão ficam na API', () => {
+      process.env.NODE_ENV = 'production';
+      process.env.CSRF_COOKIE_DOMAIN = 'zeloo.app.br';
+      const { service } = createService();
+      const res = { cookie: jest.fn(), clearCookie: jest.fn() };
+
+      service.setAuthCookies(res as any, { accessToken: 'a', refreshToken: 'r', persistent: true });
+
+      const domainOf = (name: string) =>
+        res.cookie.mock.calls.find(([n]) => n === name)![2].domain as string | undefined;
+      expect(domainOf(ACCESS_COOKIE)).toBeUndefined();
+      expect(domainOf(REFRESH_COOKIE)).toBeUndefined();
+      expect(domainOf('csrf_token')).toBe('zeloo.app.br');
+    });
+
+    it('sair apaga o csrf_token com e sem o domínio', () => {
+      process.env.CSRF_COOKIE_DOMAIN = 'zeloo.app.br';
+      const { service } = createService();
+      const res = { cookie: jest.fn(), clearCookie: jest.fn() };
+
+      service.clearAuthCookies(res as any);
+
+      const csrf = res.clearCookie.mock.calls.filter(([n]) => n === 'csrf_token');
+      expect(csrf.map(([, options]) => options.domain)).toEqual([undefined, 'zeloo.app.br']);
+    });
+  });
+
   describe('segredos da sessão', () => {
     const strong = (c: string) => c.repeat(32);
 

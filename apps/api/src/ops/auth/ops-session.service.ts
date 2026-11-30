@@ -17,12 +17,14 @@ import {
 const isProduction = process.env.NODE_ENV === 'production';
 
 /**
- * Base dos cookies de operações. `sameSite: none` em produção porque o painel
- * vive na Vercel e a API em outro domínio — sem isso o cookie não é enviado.
+ * Base dos cookies de operações. `SameSite=Lax`: o painel (`zeloo.app.br/ops`)
+ * e a API (`api.zeloo.app.br`) são o mesmo site. O retorno do GitHub é uma
+ * navegação GET de nível superior, em que o `Lax` também envia o cookie do
+ * `state`.
  */
 const COOKIE_OPTIONS: CookieOptions = {
   httpOnly: true,
-  sameSite: isProduction ? 'none' : 'lax',
+  sameSite: 'lax',
   secure: isProduction,
   path: '/',
 };
