@@ -26,13 +26,19 @@ async function createService() {
   const sessions = { revokeAllForUser: jest.fn().mockResolvedValue(2) };
   const securityEvents = { record: jest.fn().mockResolvedValue(undefined) };
   const notifier = { notify: jest.fn() };
+  const emailChange = {
+    isReserved: jest.fn().mockResolvedValue(false),
+    issueRevertToken: jest.fn().mockResolvedValue('t'.repeat(64)),
+    notify: jest.fn(),
+  };
   const service = new UsersService(
     prisma as any,
     sessions as any,
     securityEvents as any,
     notifier as any,
+    emailChange as any,
   );
-  return { prisma, sessions, securityEvents, notifier, service };
+  return { prisma, sessions, securityEvents, notifier, emailChange, service };
 }
 
 describe('UsersService', () => {
@@ -163,6 +169,59 @@ describe('UsersService', () => {
       expect(securityEvents.record).toHaveBeenCalledWith('user-1', 'email_changed', {
         metadata: { de: 'j***@example.com', para: 'n***@example.com' },
       });
+    });
+
+    it('avisa o e-mail antigo com o link "Não fui eu" criado na transação', async () => {
+      const { prisma, emailChange, service } = await createService();
+      prisma.user.update.mockResolvedValue({
+        id: 'user-1',
+        name: 'Joao',
+        email: 'novo@example.com',
+      });
+
+      await service.updateUser('user-1', {
+        email: 'novo@example.com',
+        currentPassword: TEST_PASSWORD,
+      });
+
+      // Recebe o cliente da transação: desfeita a troca, o link some junto.
+      expect(emailChange.issueRevertToken).toHaveBeenCalledWith(
+        prisma,
+        'user-1',
+        'joao@example.com',
+      );
+      expect(emailChange.notify).toHaveBeenCalledWith({
+        previousEmail: 'joao@example.com',
+        newEmail: 'novo@example.com',
+        name: 'Joao',
+        token: 't'.repeat(64),
+      });
+    });
+
+    it('sem trocar o e-mail, não cria link nem avisa', async () => {
+      const { emailChange, service } = await createService();
+
+      await service.updateUser('user-1', { name: 'Joao' });
+
+      expect(emailChange.issueRevertToken).not.toHaveBeenCalled();
+      expect(emailChange.notify).not.toHaveBeenCalled();
+    });
+
+    it('recusa o e-mail antigo de outra conta enquanto o "Não fui eu" dela vale', async () => {
+      const { prisma, emailChange, service } = await createService();
+      emailChange.isReserved.mockResolvedValue(true);
+
+      await expect(
+        service.updateUser('user-1', {
+          email: 'antigo@example.com',
+          currentPassword: TEST_PASSWORD,
+        }),
+      ).rejects.toMatchObject({
+        response: { errors: [{ field: 'email', message: 'Email já cadastrado' }] },
+      });
+      // A própria conta pode voltar ao endereço que acabou de deixar.
+      expect(emailChange.isReserved).toHaveBeenCalledWith('antigo@example.com', 'user-1');
+      expect(prisma.user.update).not.toHaveBeenCalled();
     });
 
     it('reenviar o mesmo e-mail (com outra caixa) não pede senha', async () => {

@@ -1,21 +1,51 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
+
+import { Injectable, OnModuleInit, UnauthorizedException } from '@nestjs/common';
 import { AccountType, ProfileType } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { normalizeEmail } from '../common/email.util';
 import { fieldConflict } from '../common/field-errors';
+import { SecurityEventsService } from '../security-events/security-events.service';
 import { WhatsappLinkService } from '../whatsapp-link/whatsapp-link.service';
+import { EmailChangeService } from './email-change.service';
+import {
+  LOGIN_MAX_FAILURES,
+  LoginAttemptsService,
+  tooManyLoginAttempts,
+} from './login-attempts.service';
 import { SessionMeta, SessionService } from './session.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 
+/** Custo do bcrypt das senhas (cadastro, troca e redefinição usam o mesmo). */
+const BCRYPT_COST = 12;
+
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
+  /**
+   * Hash de uma senha aleatória, com o custo das senhas reais. Com e-mail sem
+   * conta, o login compara contra ele: a resposta leva o mesmo tempo e não
+   * revela quem tem cadastro. Calculado na subida (`onModuleInit`), sem travá-la.
+   */
+  private dummyHash?: Promise<string>;
+
   constructor(
     private prisma: PrismaService,
     private sessions: SessionService,
     private whatsappLink: WhatsappLinkService,
+    private loginAttempts: LoginAttemptsService,
+    private securityEvents: SecurityEventsService,
+    private emailChange: EmailChangeService,
   ) {}
+
+  onModuleInit(): void {
+    void this.getDummyHash();
+  }
+
+  private getDummyHash(): Promise<string> {
+    return (this.dummyHash ??= bcrypt.hash(randomBytes(16).toString('hex'), BCRYPT_COST));
+  }
 
   /**
    * Cria a conta. O telefone fica só como dado de cadastro: o vínculo com o
@@ -29,7 +59,10 @@ export class AuthService {
   async register(dto: RegisterDto) {
     const email = normalizeEmail(dto.email);
     const exists = await this.findUserByEmail(email);
-    if (exists) throw fieldConflict('email', 'Email já cadastrado');
+    // Reservado: é o e-mail antigo de uma conta que ainda pode desfazer a troca.
+    if (exists || (await this.emailChange.isReserved(email))) {
+      throw fieldConflict('email', 'Email já cadastrado');
+    }
 
     if (dto.profileType === ProfileType.individual) {
       if (dto.cpf) {
@@ -45,7 +78,7 @@ export class AuthService {
       if (cnpjExists) throw fieldConflict('cnpj', 'CNPJ já cadastrado');
     }
 
-    const passwordHash = await bcrypt.hash(dto.password, 12);
+    const passwordHash = await bcrypt.hash(dto.password, BCRYPT_COST);
     const user = await this.prisma.$transaction(async (tx) => {
       const createdUser = await tx.user.create({
         data: {
@@ -104,12 +137,36 @@ export class AuthService {
     return result;
   }
 
+  /**
+   * Login com senha. Além do limite por IP da rota, cada e-mail aceita
+   * `LOGIN_MAX_FAILURES` falhas por janela; o bloqueio vale exista a conta ou
+   * não, e com a conta inexistente a resposta leva o mesmo tempo.
+   */
   async login(dto: LoginDto, meta: SessionMeta = {}) {
-    const user = await this.findUserByEmail(normalizeEmail(dto.email));
-    if (!user) throw new UnauthorizedException('Credenciais inválidas');
+    const email = normalizeEmail(dto.email);
+    const blockedFor = await this.loginAttempts.blockedFor(email);
+    if (blockedFor > 0) throw tooManyLoginAttempts(blockedFor);
 
-    const valid = await bcrypt.compare(dto.password, user.passwordHash);
-    if (!valid) throw new UnauthorizedException('Credenciais inválidas');
+    const user = await this.findUserByEmail(email);
+    const valid = await bcrypt.compare(
+      dto.password,
+      user?.passwordHash ?? (await this.getDummyHash()),
+    );
+    if (!user || !valid) {
+      const failures = await this.loginAttempts.recordFailure(email);
+      // Só com a conta existente, e no máximo uma por falha aceita: a trilha
+      // não é apagada, e o limite impede que alguém a encha de propósito. Sem
+      // esperar a gravação (ela não lança): o tempo da resposta não pode
+      // diferenciar conta existente de inexistente.
+      if (user && failures <= LOGIN_MAX_FAILURES) {
+        void this.securityEvents.record(user.id, 'login_failed', {
+          ...meta,
+          metadata: { tentativa: failures },
+        });
+      }
+      throw new UnauthorizedException('Credenciais inválidas');
+    }
+    await this.loginAttempts.clear(email);
 
     const [tokens, whatsappVerified] = await Promise.all([
       this.sessions.createSession(user.id, meta),

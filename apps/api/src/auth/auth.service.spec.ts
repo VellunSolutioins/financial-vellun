@@ -1,6 +1,7 @@
 import { AccountType, ProfileType } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
+import { LOGIN_MAX_FAILURES, LoginAttemptsService } from './login-attempts.service';
 
 // O serviço não valida dígito verificador (quem valida é o DTO): um CPF de
 // formato correto basta, e nunca um CPF real como literal.
@@ -35,8 +36,28 @@ function createMocks() {
     createSession: jest.fn().mockResolvedValue({ accessToken: 'a', refreshToken: 'r' }),
   };
   const whatsappLink = { hasLinkedPhone: jest.fn().mockResolvedValue(false) };
-  const service = new AuthService(prisma as any, sessions as any, whatsappLink as any);
-  return { tx, prisma, sessions, whatsappLink, service };
+  // O limitador de verdade, contando em memória (sem Redis).
+  const loginAttempts = new LoginAttemptsService({ client: null } as any);
+  const securityEvents = { record: jest.fn().mockResolvedValue(undefined) };
+  const emailChange = { isReserved: jest.fn().mockResolvedValue(false) };
+  const service = new AuthService(
+    prisma as any,
+    sessions as any,
+    whatsappLink as any,
+    loginAttempts,
+    securityEvents as any,
+    emailChange as any,
+  );
+  return {
+    tx,
+    prisma,
+    sessions,
+    whatsappLink,
+    loginAttempts,
+    securityEvents,
+    emailChange,
+    service,
+  };
 }
 
 function userRow(overrides: Record<string, unknown> = {}) {
@@ -168,6 +189,25 @@ describe('AuthService', () => {
       });
     });
 
+    it('recusa o e-mail antigo de outra conta enquanto o "Não fui eu" vale', async () => {
+      const { emailChange, service } = createMocks();
+      emailChange.isReserved.mockResolvedValue(true);
+
+      await expect(
+        service.register({
+          name: 'Outro',
+          email: 'antigo@example.com',
+          phone: '(19) 99999-9999',
+          password: TEST_PASSWORD,
+          profileType: ProfileType.individual,
+          ...ADDRESS,
+        }),
+      ).rejects.toMatchObject({
+        response: { errors: [{ field: 'email', message: 'Email já cadastrado' }] },
+      });
+      expect(emailChange.isReserved).toHaveBeenCalledWith('antigo@example.com');
+    });
+
     it('aponta o campo quando o CPF já pertence a outra conta', async () => {
       const { prisma, service } = createMocks();
       prisma.individualProfile.findUnique.mockResolvedValue({ id: 'profile-9' });
@@ -219,6 +259,84 @@ describe('AuthService', () => {
         service.login({ email: 'joao@example.com', password: 'x'.repeat(12) }),
       ).rejects.toThrow('Credenciais inválidas');
       expect(sessions.createSession).not.toHaveBeenCalled();
+    });
+
+    it('senha errada vira login_failed na trilha, com a tentativa', async () => {
+      const { prisma, securityEvents, service } = createMocks();
+      prisma.user.findFirst.mockResolvedValue(
+        userRow({ passwordHash: await bcrypt.hash(TEST_PASSWORD, 4) }),
+      );
+
+      await expect(
+        service.login({ email: 'joao@example.com', password: 'x'.repeat(12) }, { ip: '::1' }),
+      ).rejects.toThrow('Credenciais inválidas');
+      expect(securityEvents.record).toHaveBeenCalledWith('user-1', 'login_failed', {
+        ip: '::1',
+        metadata: { tentativa: 1 },
+      });
+    });
+
+    it('e-mail sem conta: mesma resposta, compara com bcrypt e não grava na trilha', async () => {
+      const { securityEvents, service } = createMocks();
+      const dummy = jest.spyOn(service as any, 'getDummyHash');
+
+      await expect(
+        service.login({ email: 'ninguem@example.com', password: TEST_PASSWORD }),
+      ).rejects.toThrow('Credenciais inválidas');
+      // A comparação roda mesmo sem conta, contra um hash com o custo das
+      // senhas reais: o tempo da resposta não denuncia quem tem cadastro.
+      expect(dummy).toHaveBeenCalled();
+      await expect(dummy.mock.results[0].value).resolves.toMatch(/^\$2[aby]\$12\$/);
+      expect(securityEvents.record).not.toHaveBeenCalled();
+    });
+
+    it(`depois de ${LOGIN_MAX_FAILURES} falhas o e-mail é bloqueado, até com a senha certa`, async () => {
+      const { prisma, securityEvents, sessions, service } = createMocks();
+      prisma.user.findFirst.mockResolvedValue(
+        userRow({ passwordHash: await bcrypt.hash(TEST_PASSWORD, 4) }),
+      );
+      const wrong = { email: 'joao@example.com', password: 'x'.repeat(12) };
+
+      for (let i = 0; i < LOGIN_MAX_FAILURES; i++) {
+        await expect(service.login(wrong)).rejects.toThrow('Credenciais inválidas');
+      }
+      await expect(
+        service.login({ email: 'JOAO@example.com', password: TEST_PASSWORD }),
+      ).rejects.toMatchObject({ status: 429 });
+      expect(sessions.createSession).not.toHaveBeenCalled();
+      // Uma entrada por falha aceita; o bloqueio não grava nada.
+      expect(securityEvents.record).toHaveBeenCalledTimes(LOGIN_MAX_FAILURES);
+    });
+
+    it('o bloqueio é o mesmo para e-mail sem conta (não revela quem tem cadastro)', async () => {
+      const { service } = createMocks();
+      const attempt = { email: 'ninguem@example.com', password: TEST_PASSWORD };
+
+      for (let i = 0; i < LOGIN_MAX_FAILURES; i++) {
+        await expect(service.login(attempt)).rejects.toThrow('Credenciais inválidas');
+      }
+      await expect(service.login(attempt)).rejects.toMatchObject({
+        status: 429,
+        response: { message: expect.stringContaining('Muitas tentativas') },
+      });
+    });
+
+    it('login certo zera as falhas', async () => {
+      const { prisma, service } = createMocks();
+      prisma.user.findFirst.mockResolvedValue(
+        userRow({ passwordHash: await bcrypt.hash(TEST_PASSWORD, 4) }),
+      );
+      const wrong = { email: 'joao@example.com', password: 'x'.repeat(12) };
+      const right = { email: 'joao@example.com', password: TEST_PASSWORD };
+
+      for (let i = 0; i < LOGIN_MAX_FAILURES - 1; i++) {
+        await expect(service.login(wrong)).rejects.toThrow('Credenciais inválidas');
+      }
+      await service.login(right);
+      for (let i = 0; i < LOGIN_MAX_FAILURES - 1; i++) {
+        await expect(service.login(wrong)).rejects.toThrow('Credenciais inválidas');
+      }
+      await expect(service.login(right)).resolves.toBeTruthy();
     });
   });
 

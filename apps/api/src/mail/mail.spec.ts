@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 
+import { emailChangedMessage } from './email-changed.template';
 import { LogMailTransport } from './log-mail.transport';
 import { createMailTransport } from './mail.module';
 import { MailService } from './mail.service';
@@ -194,6 +195,43 @@ describe('passwordChangedMessage', () => {
     expect(message.text).not.toContain('WhatsApp');
     expect(message.html).not.toContain(base.accountUrl);
   });
+
+  it('pelo "Não fui eu", diz que a conta voltou para este e-mail', () => {
+    const message = passwordChangedMessage({ ...base, reason: 'revert' });
+    expect(message.text).toContain('"Não fui eu"');
+    expect(message.text).toContain('voltou para este e-mail');
+  });
+});
+
+describe('emailChangedMessage', () => {
+  const base = {
+    to: 'joao@example.com',
+    name: 'Joao Grilo',
+    newEmailMasked: 'n***@example.org',
+    changedAt: new Date('2026-10-29T20:15:00Z'),
+    revertUrl: 'http://localhost:3000/recuperar-conta#token=abc',
+    revertValidDays: 7,
+  };
+
+  it('vai para o endereço antigo, com o novo mascarado, quando e o link "Não fui eu"', () => {
+    const message = emailChangedMessage(base);
+
+    expect(message.to).toBe('joao@example.com');
+    expect(message.subject).toMatch(/e-mail da sua conta foi trocado/);
+    expect(message.text).toContain('Olá, Joao!');
+    expect(message.text).toContain('n***@example.org');
+    expect(message.text).toContain('29 de outubro de 2026');
+    expect(message.text).toContain('17:15');
+    expect(message.text).toContain('em até 7 dias');
+    expect(message.text).toContain(base.revertUrl);
+    expect(message.html).toContain(`href="${base.revertUrl}"`);
+    expect(message.html).toContain('Não fui eu');
+  });
+
+  it('escapa o nome no HTML', () => {
+    const message = emailChangedMessage({ ...base, name: '<b>Joao</b>' });
+    expect(message.html).not.toContain('<b>Joao');
+  });
 });
 
 describe('MailService', () => {
@@ -241,5 +279,22 @@ describe('MailService', () => {
 
     expect(send.mock.calls[0][0].subject).toMatch(/senha foi alterada/);
     expect(metrics.observeMail).toHaveBeenCalledWith('password_changed', 'sent');
+  });
+
+  it('aviso de e-mail trocado tem template próprio na métrica', async () => {
+    const send = jest.fn().mockResolvedValue('sent');
+    const { metrics, service } = create(send);
+
+    await service.sendEmailChanged({
+      to: 'a@b.com',
+      name: 'A',
+      newEmailMasked: 'c***@d.com',
+      changedAt: new Date(),
+      revertUrl: 'http://x/recuperar-conta#token=t',
+      revertValidDays: 7,
+    });
+
+    expect(send.mock.calls[0][0].to).toBe('a@b.com');
+    expect(metrics.observeMail).toHaveBeenCalledWith('email_changed', 'sent');
   });
 });

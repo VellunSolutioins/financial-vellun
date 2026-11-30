@@ -1,12 +1,17 @@
 import { MailMessage } from './mail-transport';
 import { escapeHtml, firstName } from './password-reset.template';
 
+export type PasswordChangeReason = 'reset' | 'change' | 'revert';
+
 export interface PasswordChangedMail {
   to: string;
   name: string;
   changedAt: Date;
-  /** `reset`: pelo link de "Esqueci minha senha"; `change`: logado, em Minha Conta. */
-  reason: 'reset' | 'change';
+  /**
+   * `reset`: pelo link de "Esqueci minha senha"; `change`: logado, em Minha
+   * Conta; `revert`: pelo link "Não fui eu" do aviso de troca de e-mail.
+   */
+  reason: PasswordChangeReason;
   /** Número de WhatsApp vinculado à conta, se houver. Só os 4 últimos dígitos vão no e-mail. */
   linkedPhone: string | null;
   forgotPasswordUrl: string;
@@ -18,6 +23,14 @@ const WHEN = new Intl.DateTimeFormat('pt-BR', {
   dateStyle: 'long',
   timeStyle: 'short',
 });
+
+const HOW: Record<PasswordChangeReason, string> = {
+  reset:
+    'A troca foi feita pelo link de "Esqueci minha senha", e a conta foi desconectada de todos os aparelhos.',
+  change: 'A troca foi feita em Minha Conta, e a conta foi desconectada dos outros aparelhos.',
+  revert:
+    'A troca foi feita pelo link "Não fui eu" do aviso de e-mail trocado. A conta voltou para este e-mail e foi desconectada de todos os aparelhos.',
+};
 
 /** `(41) 99999-1234` → `1234`. O e-mail não carrega o número inteiro. */
 function lastDigits(phone: string): string {
@@ -33,10 +46,7 @@ export function passwordChangedMessage(mail: PasswordChangedMail): MailMessage {
   const name = firstName(mail.name);
   const greeting = name ? `Olá, ${name}!` : 'Olá!';
   const when = `${WHEN.format(mail.changedAt)} (horário de Brasília)`;
-  const how =
-    mail.reason === 'reset'
-      ? 'A troca foi feita pelo link de "Esqueci minha senha", e a conta foi desconectada de todos os aparelhos.'
-      : 'A troca foi feita em Minha Conta, e a conta foi desconectada dos outros aparelhos.';
+  const how = HOW[mail.reason];
   const phone = mail.linkedPhone ? lastDigits(mail.linkedPhone) : null;
   const whatsapp = phone
     ? `Sua conta tem um WhatsApp vinculado, com final ${phone}. Se você não reconhece esse número, desvincule em Minha Conta:`

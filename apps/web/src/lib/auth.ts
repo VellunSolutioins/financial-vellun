@@ -77,6 +77,17 @@ export async function resetPassword(data: {
   return apiClient.post<{ message: string }>('/auth/reset-password', data);
 }
 
+/**
+ * "Não fui eu": pelo link do aviso enviado ao e-mail antigo, devolve a conta a
+ * ele com a senha nova. Encerra todas as sessões da conta.
+ */
+export async function revertEmailChange(data: {
+  token: string;
+  newPassword: string;
+}): Promise<{ message: string }> {
+  return apiClient.post<{ message: string }>('/auth/email-change/revert', data);
+}
+
 export async function logout(): Promise<void> {
   await apiClient.post('/auth/logout', {});
 }

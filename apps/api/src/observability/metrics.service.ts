@@ -14,7 +14,7 @@ export const UNMATCHED_ROUTE = 'unmatched';
 export type PaymentWebhookEvent = 'received' | 'processed' | 'failed' | 'exhausted';
 
 /** E-mails transacionais, um valor por template (label de cardinalidade fixa). */
-export const MAIL_TEMPLATES = ['password_reset', 'password_changed'] as const;
+export const MAIL_TEMPLATES = ['password_reset', 'password_changed', 'email_changed'] as const;
 export type MailTemplate = (typeof MAIL_TEMPLATES)[number];
 
 /**

@@ -18,6 +18,8 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { RevertEmailChangeDto } from './dto/revert-email-change.dto';
+import { EmailChangeService } from './email-change.service';
 import { PasswordResetService } from './password-reset.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { AuthenticatedUser, REFRESH_COOKIE, SessionService } from './session.service';
@@ -31,6 +33,7 @@ export class AuthController {
     private sessions: SessionService,
     private securityEvents: SecurityEventsService,
     private passwordReset: PasswordResetService,
+    private emailChange: EmailChangeService,
   ) {}
 
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
@@ -108,6 +111,27 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const result = await this.passwordReset.resetPassword(dto.token, dto.newPassword, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
+    this.sessions.clearAuthCookies(res);
+    return result;
+  }
+
+  /**
+   * "Não fui eu": pelo link enviado ao e-mail antigo, devolve a conta a ele,
+   * troca a senha e encerra todas as sessões. Os cookies deste navegador, se
+   * houver, saem junto.
+   */
+  @Throttle({ default: { limit: 10, ttl: 15 * 60_000 } })
+  @HttpCode(HttpStatus.OK)
+  @Post('email-change/revert')
+  async revertEmailChange(
+    @Body() dto: RevertEmailChangeDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.emailChange.revert(dto.token, dto.newPassword, {
       ip: req.ip,
       userAgent: req.headers['user-agent'],
     });

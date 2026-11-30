@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { MailTemplate, MetricsService } from '../observability/metrics.service';
 import { MAIL_TRANSPORT } from './mail-transport';
 import type { MailDelivery, MailMessage, MailTransport } from './mail-transport';
+import { EmailChangedMail, emailChangedMessage } from './email-changed.template';
 import { PasswordChangedMail, passwordChangedMessage } from './password-changed.template';
 import { PasswordResetMail, passwordResetMessage } from './password-reset.template';
 
@@ -23,6 +24,10 @@ export class MailService {
 
   sendPasswordChanged(mail: PasswordChangedMail): Promise<void> {
     return this.deliver('password_changed', passwordChangedMessage(mail));
+  }
+
+  sendEmailChanged(mail: EmailChangedMail): Promise<void> {
+    return this.deliver('email_changed', emailChangedMessage(mail));
   }
 
   private async deliver(template: MailTemplate, message: MailMessage): Promise<void> {
