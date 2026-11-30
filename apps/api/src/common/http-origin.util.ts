@@ -12,12 +12,13 @@
  * Lido a cada chamada, e não no carregamento do módulo, para que o ambiente
  * efetivo (e os testes) decidam.
  */
-const PRODUCTION_WEB_ORIGINS = [
-  'https://zeloo.app.br',
-  // Endereço anterior ao domínio próprio, mantido durante a transição: quem tiver
-  // o link antigo aberto continua conseguindo usar o app.
-  'https://financial-vellun-web.vercel.app',
-];
+/**
+ * O endereço anterior, `financial-vellun-web.vercel.app`, saiu da lista em
+ * 30/11/2026: a Vercel o redireciona para `zeloo.app.br`, mantendo caminho e
+ * parâmetros. Sem origem fora de `zeloo.app.br`, os cookies podem ser
+ * `SameSite=Lax` (ver `SessionService.cookieOptions`).
+ */
+const PRODUCTION_WEB_ORIGINS = ['https://zeloo.app.br'];
 const LOCAL_WEB_ORIGIN = 'http://localhost:3000';
 const VERCEL_PREVIEW_ORIGIN =
   /^https:\/\/financial-vellun-web-git-[a-z0-9-]+-vellun-s-projects\.vercel\.app$/;

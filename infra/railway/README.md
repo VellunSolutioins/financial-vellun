@@ -10,7 +10,7 @@ correspondente. Sem isso, os arquivos aqui são só documentação.
 | `financial-vellun-web`             | `web.toml`             | Next.js (enquanto não está na Vercel) |
 | `financial-vellun-ai-agent`        | `ai-agent.toml`        | Webhook do WhatsApp (HTTP)            |
 | `financial-vellun-ai-agent-worker` | `ai-agent-worker.toml` | Consumers das filas                   |
-| `alloy`                            | —                      | Ver `docs/006-observability.md`           |
+| `alloy`                            | —                      | Ver `docs/006-observability.md`       |
 | `rabbitmq`, `postgres`, `redis`    | —                      | Plugins/imagens do próprio Railway    |
 
 O nome do serviço importa: ele vira o endereço na rede privada
@@ -58,6 +58,22 @@ Conferir a cada serviço novo:
   não em `0.0.0.0` (ver `docs/006-observability.md`);
 - `PORT` fixo onde o Alloy scrapa (3001 na API, 8010 no agente, 8011 no worker);
   se o Railway atribuir outra porta, o alvo fica `down` em silêncio.
+
+## Cookies e CSRF (API)
+
+| Variável             | Valor          |
+| -------------------- | -------------- |
+| `CSRF_COOKIE_DOMAIN` | `zeloo.app.br` |
+
+Os cookies de sessão ficam presos a `api.zeloo.app.br`, com `SameSite=Lax`
+(site e API são o mesmo site). Só o `csrf_token` recebe o domínio pai, para o
+site lê-lo e ecoá-lo no cabeçalho `x-csrf-token` (double-submit). Sem a
+variável, nada quebra: o site não lê o token e o guard decide pela origem,
+como antes.
+
+O site precisa continuar num subdomínio de `zeloo.app.br`, e a API também. Um
+front em outro domínio (ex.: um preview `*.vercel.app` contra a API de
+produção) não recebe os cookies `Lax`.
 
 ## E-mail transacional (API)
 

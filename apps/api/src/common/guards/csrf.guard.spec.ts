@@ -76,12 +76,7 @@ describe('CsrfGuard', () => {
       // navegador do app envia `Origin` num POST cross-origin, e a origem é aceita.
       expect(
         guard.canActivate(
-          context(
-            'POST',
-            { refresh_token: 'r' },
-            { origin: 'https://financial-vellun-web.vercel.app' },
-            path,
-          ),
+          context('POST', { refresh_token: 'r' }, { origin: 'https://zeloo.app.br' }, path),
         ),
       ).toBe(true);
     },
@@ -107,7 +102,7 @@ describe('CsrfGuard', () => {
         context(
           'POST',
           { access_token: 'jwt', refresh_token: 'r' },
-          { origin: 'https://financial-vellun-web.vercel.app' },
+          { origin: 'https://zeloo.app.br' },
           '/billing/checkout',
         ),
       ),
@@ -209,10 +204,38 @@ describe('CsrfGuard', () => {
   });
 
   it.each(['/auth/login', '/auth/register'])('libera %s vindo do app web', (path) => {
-    expect(
-      guard.canActivate(
-        context('POST', {}, { origin: 'https://financial-vellun-web.vercel.app' }, path),
-      ),
-    ).toBe(true);
+    expect(guard.canActivate(context('POST', {}, { origin: 'https://zeloo.app.br' }, path))).toBe(
+      true,
+    );
+  });
+
+  describe('em produção', () => {
+    const nodeEnv = process.env.NODE_ENV;
+    const OLD_ORIGIN = 'https://financial-vellun-web.vercel.app';
+
+    beforeEach(() => {
+      process.env.NODE_ENV = 'production';
+    });
+
+    afterEach(() => {
+      process.env.NODE_ENV = nodeEnv;
+    });
+
+    it('o endereço antigo da Vercel não passa mais pela origem', () => {
+      expect(() =>
+        guard.canActivate(context('POST', { access_token: 'jwt' }, { origin: OLD_ORIGIN })),
+      ).toThrow(ForbiddenException);
+      expect(() =>
+        guard.canActivate(context('POST', {}, { origin: OLD_ORIGIN }, '/auth/login')),
+      ).toThrow(ForbiddenException);
+    });
+
+    it('o domínio próprio continua passando', () => {
+      expect(
+        guard.canActivate(
+          context('POST', { access_token: 'jwt' }, { origin: 'https://zeloo.app.br' }),
+        ),
+      ).toBe(true);
+    });
   });
 });

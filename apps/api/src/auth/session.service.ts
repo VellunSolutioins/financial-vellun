@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Prisma, User } from '@prisma/client';
 import { CookieOptions, Request, Response } from 'express';
 
-import { CSRF_COOKIE, issueCsrfCookie } from '../common/csrf.util';
+import { clearCsrfCookie, issueCsrfCookie } from '../common/csrf.util';
 import { randomToken, safeEqual, sha256Hex } from '../common/crypto.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { SecurityEventsService } from '../security-events/security-events.service';
@@ -341,10 +341,16 @@ export class SessionService {
 
   // ── Cookies ──────────────────────────────────────────────────────────────
 
+  /**
+   * `SameSite=Lax`: o site (`zeloo.app.br`) e a API (`api.zeloo.app.br`) são o
+   * mesmo *site*, então os cookies vão em toda chamada do app e deixam de ir em
+   * requisições disparadas por páginas de terceiros. Era `None` em produção
+   * enquanto o app também rodava em `*.vercel.app`, outro site.
+   */
   get cookieOptions(): CookieOptions {
     return {
       httpOnly: true,
-      sameSite: this.isProduction ? 'none' : 'lax',
+      sameSite: 'lax',
       secure: this.isProduction,
     };
   }
@@ -376,7 +382,7 @@ export class SessionService {
     res.clearCookie(ACCESS_COOKIE, base);
     res.clearCookie(REFRESH_COOKIE, { ...base, path: REFRESH_COOKIE_PATH });
     res.clearCookie(REFRESH_COOKIE, base);
-    res.clearCookie(CSRF_COOKIE, { ...base, httpOnly: false });
+    clearCsrfCookie(res, base);
   }
 
   // ── Internos ─────────────────────────────────────────────────────────────

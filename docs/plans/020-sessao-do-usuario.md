@@ -8,7 +8,9 @@ no item de cookies (Fase 4).
 >
 > - **Fase 1:** implementada no PR #53 (`feat/sessao-fase1`).
 > - **Fase 2:** 2.1 e 2.2 implementadas no PR #54. A 2.3 (opcional) ficou para depois.
-> - **Fase 3:** implementada na branch `feat/sessao-fase3`.
+> - **Fase 3:** implementada no PR #55.
+> - **Fase 4:** implementada na branch `feat/sessao-fase4`. **No deploy**, definir
+>   `CSRF_COOKIE_DOMAIN=zeloo.app.br` no serviço da API no Railway.
 >
 > Ajustes da Fase 1 em relação ao texto abaixo:
 >
@@ -42,6 +44,19 @@ no item de cookies (Fase 4).
 >   reabrir o navegador nos 15 minutos do access token não devolve a conta. O refresh token assinado
 >   vence junto com a inatividade do tipo (2 h ou 7 dias).
 > - O evento `login` na trilha guarda `manterConectado`.
+>
+> Ajustes da Fase 4:
+>
+> - Antes de trocar para `SameSite=Lax`, conferido que o site em produção chama
+>   `https://api.zeloo.app.br` (mesmo site) e que o retorno do GitHub no `/ops` é uma navegação
+>   GET de nível superior, em que o `Lax` envia o cookie do `state`.
+> - Ao gravar o `csrf_token` com o domínio pai, a API apaga na mesma resposta o cookie antigo, preso
+>   ao host da API. Com os dois, a API leria um e o site ecoaria o outro.
+> - A checagem por origem continua como reserva quando falta o token: nada quebra se a variável não
+>   estiver definida.
+> - Teste de ponta a ponta local, com a API desta branch e o site em `app.zeloo.test` /
+>   `api.zeloo.test` (mesmo site, como em produção), no lugar do preview: um preview da Vercel é
+>   outro site e não recebe cookies `Lax` da API.
 
 ## Contexto
 
