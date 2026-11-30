@@ -15,10 +15,26 @@ export const REFRESH_COOKIE = 'refresh_token';
 export const REFRESH_COOKIE_PATH = '/auth/refresh';
 
 const ACCESS_TTL_MS = 15 * 60 * 1000;
-/** Expiração deslizante: renovada a cada refresh. */
-const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-/** Prazo máximo de um login, por mais que ele seja renovado. */
-const ABSOLUTE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * Prazos de cada tipo de login. `idleMs` é a expiração deslizante (renovada a
+ * cada refresh, ou seja, a inatividade tolerada); `absoluteMs`, o máximo de um
+ * login por mais que ele seja renovado.
+ *
+ * - `persistent`: "Manter conectado", para o aparelho da própria pessoa.
+ * - `browser`: o padrão. Pensado para computador compartilhado: o cookie
+ *   some ao fechar o navegador, e quem o deixar aberto sai em 2 h sem uso.
+ */
+export const SESSION_LIFETIMES = {
+  persistent: { idleMs: 7 * DAY_MS, absoluteMs: 30 * DAY_MS },
+  browser: { idleMs: 2 * HOUR_MS, absoluteMs: 12 * HOUR_MS },
+} as const;
+
+function lifetimeOf(persistent: boolean) {
+  return persistent ? SESSION_LIFETIMES.persistent : SESSION_LIFETIMES.browser;
+}
 /**
  * Janela em que o token anterior ainda é aceito sem ser tratado como roubo:
  * duas abas renovando ao mesmo tempo enviam o mesmo token.
@@ -76,6 +92,13 @@ export interface IssuedTokens {
   accessToken: string;
   /** `null` quando a renovação caiu na janela de tolerância (ver `refresh`). */
   refreshToken: string | null;
+  /** "Manter conectado": decide se os cookies sobrevivem ao fechar o navegador. */
+  persistent: boolean;
+}
+
+export interface CreateSessionOptions {
+  /** "Manter conectado". Sem ele, vale o prazo curto (`SESSION_LIFETIMES.browser`). */
+  persistent?: boolean;
 }
 
 export interface SessionMeta {
@@ -118,8 +141,13 @@ export class SessionService {
 
   // ── Emissão ──────────────────────────────────────────────────────────────
 
-  async createSession(userId: string, meta: SessionMeta = {}): Promise<IssuedTokens> {
+  async createSession(
+    userId: string,
+    meta: SessionMeta = {},
+    { persistent = false }: CreateSessionOptions = {},
+  ): Promise<IssuedTokens> {
     const now = Date.now();
+    const lifetime = lifetimeOf(persistent);
     const secret = randomToken();
     const session = await this.prisma.userSession.create({
       data: {
@@ -127,13 +155,15 @@ export class SessionService {
         refreshTokenHash: sha256Hex(secret),
         userAgent: meta.userAgent?.slice(0, USER_AGENT_MAX),
         ip: meta.ip,
-        expiresAt: new Date(now + REFRESH_TTL_MS),
-        absoluteExpiresAt: new Date(now + ABSOLUTE_TTL_MS),
+        persistent,
+        expiresAt: new Date(now + lifetime.idleMs),
+        absoluteExpiresAt: new Date(now + lifetime.absoluteMs),
       },
     });
     return {
       accessToken: await this.signAccess(userId, session.id),
-      refreshToken: await this.signRefresh(userId, session.id, secret),
+      refreshToken: await this.signRefresh(userId, session.id, secret, persistent),
+      persistent,
     };
   }
 
@@ -151,6 +181,12 @@ export class SessionService {
     }
 
     const presentedHash = sha256Hex(payload.rt);
+    const { persistent } = session;
+    const accessOnly = async (): Promise<IssuedTokens> => ({
+      accessToken: await this.signAccess(session.userId, session.id),
+      refreshToken: null,
+      persistent,
+    });
 
     if (safeEqual(presentedHash, session.refreshTokenHash)) {
       const secret = randomToken();
@@ -164,18 +200,22 @@ export class SessionService {
           rotatedAt: now,
           lastUsedAt: now,
           expiresAt: new Date(
-            Math.min(now.getTime() + REFRESH_TTL_MS, session.absoluteExpiresAt.getTime()),
+            Math.min(
+              now.getTime() + lifetimeOf(persistent).idleMs,
+              session.absoluteExpiresAt.getTime(),
+            ),
           ),
         },
       });
       if (count === 1) {
         return {
           accessToken: await this.signAccess(session.userId, session.id),
-          refreshToken: await this.signRefresh(session.userId, session.id, secret),
+          refreshToken: await this.signRefresh(session.userId, session.id, secret, persistent),
+          persistent,
         };
       }
       // Perdeu a corrida para outra renovação: é o mesmo caso da tolerância.
-      return { accessToken: await this.signAccess(session.userId, session.id), refreshToken: null };
+      return accessOnly();
     }
 
     const withinGrace =
@@ -187,7 +227,7 @@ export class SessionService {
     if (withinGrace) {
       // Outra aba acabou de girar o token. Emite só o access token e não mexe
       // no cookie de refresh, que já recebeu (ou vai receber) o token novo.
-      return { accessToken: await this.signAccess(session.userId, session.id), refreshToken: null };
+      return accessOnly();
     }
 
     await this.revokeSession(session.id);
@@ -309,14 +349,20 @@ export class SessionService {
     };
   }
 
+  /**
+   * Grava os cookies da sessão. Sem "Manter conectado", nenhum leva `maxAge`:
+   * são cookies de sessão do navegador, que somem ao fechá-lo. O prazo de
+   * verdade continua no JWT e na `UserSession`.
+   */
   setAuthCookies(res: Response, tokens: IssuedTokens): void {
     const base = this.cookieOptions;
-    res.cookie(ACCESS_COOKIE, tokens.accessToken, { ...base, maxAge: ACCESS_TTL_MS });
+    const lifetime = (maxAge: number) => (tokens.persistent ? { maxAge } : {});
+    res.cookie(ACCESS_COOKIE, tokens.accessToken, { ...base, ...lifetime(ACCESS_TTL_MS) });
     if (tokens.refreshToken) {
       res.cookie(REFRESH_COOKIE, tokens.refreshToken, {
         ...base,
         path: REFRESH_COOKIE_PATH,
-        maxAge: REFRESH_TTL_MS,
+        ...lifetime(SESSION_LIFETIMES.persistent.idleMs),
       });
       // Versões anteriores gravavam o refresh no path `/`; sem limpar, o cookie
       // antigo continuaria indo em toda requisição até expirar.
@@ -354,11 +400,16 @@ export class SessionService {
     });
   }
 
-  private signRefresh(userId: string, sessionId: string, secret: string): Promise<string> {
+  private signRefresh(
+    userId: string,
+    sessionId: string,
+    secret: string,
+    persistent: boolean,
+  ): Promise<string> {
     const payload: RefreshPayload = { sub: userId, sid: sessionId, typ: 'refresh', rt: secret };
     return this.jwt.signAsync(payload, {
       secret: this.config.getOrThrow<string>('JWT_REFRESH_SECRET'),
-      expiresIn: REFRESH_TTL_MS / 1000,
+      expiresIn: lifetimeOf(persistent).idleMs / 1000,
     });
   }
 

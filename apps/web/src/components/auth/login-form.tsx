@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
 import { useToast } from '@/components/ui/toast';
-import { textLink } from '@/components/marketing/styles';
+import { focusRing, textLink } from '@/components/marketing/styles';
 import { useAuth } from '@/contexts/auth-context';
 import { useRedirectIfAuthenticated } from '@/hooks/useRedirectIfAuthenticated';
 import { appHomePath, login } from '@/lib/auth';
@@ -20,6 +20,7 @@ import { FormField, fieldControlClass } from './form-field';
 const schema = z.object({
   email: z.string().email('Email inválido'),
   password: z.string().min(1, 'Senha obrigatória'),
+  remember: z.boolean(),
 });
 type FormData = z.infer<typeof schema>;
 
@@ -45,6 +46,8 @@ export function LoginForm() {
     formState: { errors, isSubmitting },
   } = useForm<FormData>({
     resolver: zodResolver(schema),
+    // "Manter conectado" desmarcado: o padrão seguro para computador compartilhado.
+    defaultValues: { remember: false },
   });
 
   const busy = isSubmitting || redirecting;
@@ -101,10 +104,29 @@ export function LoginForm() {
             />
           )}
         </FormField>
-        <div className="-mt-3 flex justify-end">
-          <Link href="/esqueci-senha" className={`${textLink} text-sm`}>
-            Esqueci minha senha
-          </Link>
+        <div>
+          <div className="-mt-3 flex flex-wrap items-center justify-between gap-x-4">
+            <label
+              htmlFor="login-remember"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-medium text-ink"
+            >
+              <input
+                id="login-remember"
+                type="checkbox"
+                aria-describedby="login-remember-hint"
+                className={`h-5 w-5 shrink-0 cursor-pointer rounded accent-primary ${focusRing}`}
+                {...register('remember')}
+              />
+              Manter conectado
+            </label>
+            <Link href="/esqueci-senha" className={`${textLink} text-sm`}>
+              Esqueci minha senha
+            </Link>
+          </div>
+          <p id="login-remember-hint" className="text-sm text-ink-muted">
+            Marque só no seu celular ou computador. Sem marcar, você sai ao fechar o navegador ou
+            depois de 2 horas sem usar.
+          </p>
         </div>
 
         <FormAlert messages={formErrors} />

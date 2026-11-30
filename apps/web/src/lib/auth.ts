@@ -51,7 +51,15 @@ export async function register(data: {
   return apiClient.post<User>('/auth/register', data);
 }
 
-export async function login(data: { email: string; password: string }): Promise<User> {
+/**
+ * Entra na conta. `remember` é o "Manter conectado": sem ele, a sessão acaba ao
+ * fechar o navegador ou depois de 2 h sem uso (12 h no máximo).
+ */
+export async function login(data: {
+  email: string;
+  password: string;
+  remember?: boolean;
+}): Promise<User> {
   return apiClient.post<User>('/auth/login', data);
 }
 

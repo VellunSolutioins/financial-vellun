@@ -1,7 +1,13 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 
-import { SessionService, assertSessionSecrets } from './session.service';
+import {
+  ACCESS_COOKIE,
+  REFRESH_COOKIE,
+  SESSION_LIFETIMES,
+  SessionService,
+  assertSessionSecrets,
+} from './session.service';
 
 interface SessionRow {
   id: string;
@@ -13,6 +19,7 @@ interface SessionRow {
   expiresAt: Date;
   absoluteExpiresAt: Date;
   revokedAt: Date | null;
+  persistent: boolean;
 }
 
 /**
@@ -226,6 +233,91 @@ describe('SessionService', () => {
     await expect(service.validateAccess(jwt.decode(b.accessToken) as any)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
+  });
+
+  describe('"Manter conectado"', () => {
+    const HOUR = 60 * 60 * 1000;
+    const near = (date: Date, expected: number) =>
+      expect(Math.abs(date.getTime() - expected)).toBeLessThan(5_000);
+    const cookieOptions = (res: { cookie: jest.Mock }, name: string) =>
+      res.cookie.mock.calls.find(([n]) => n === name)![2];
+
+    it('sem a opção, a sessão dura 2 h sem uso e 12 h no máximo', async () => {
+      const { service, rows } = createService();
+      const before = Date.now();
+
+      const tokens = await service.createSession('user-1');
+
+      const [row] = rows.values();
+      expect(tokens.persistent).toBe(false);
+      expect(row.persistent).toBe(false);
+      near(row.expiresAt, before + 2 * HOUR);
+      near(row.absoluteExpiresAt, before + 12 * HOUR);
+    });
+
+    it('com a opção, 7 dias sem uso e 30 no máximo (como antes)', async () => {
+      const { service, rows } = createService();
+      const before = Date.now();
+
+      const tokens = await service.createSession('user-1', {}, { persistent: true });
+
+      const [row] = rows.values();
+      expect(tokens.persistent).toBe(true);
+      near(row.expiresAt, before + SESSION_LIFETIMES.persistent.idleMs);
+      near(row.absoluteExpiresAt, before + 30 * DAY);
+    });
+
+    it('renovar estende pelo prazo do tipo, sem passar do máximo', async () => {
+      const { service, rows } = createService();
+      const first = await service.createSession('user-1');
+      const [row] = rows.values();
+      // Faltando 1 h para o máximo de 12 h: a renovação não dá as 2 h inteiras.
+      row.absoluteExpiresAt = new Date(Date.now() + HOUR);
+
+      const renewed = await service.refresh(first.refreshToken!);
+
+      expect(renewed.persistent).toBe(false);
+      expect(row.expiresAt.getTime()).toBe(row.absoluteExpiresAt.getTime());
+    });
+
+    it('a renovação de uma sessão persistente continua persistente', async () => {
+      const { service, rows } = createService();
+      const first = await service.createSession('user-1', {}, { persistent: true });
+      const before = Date.now();
+
+      const renewed = await service.refresh(first.refreshToken!);
+
+      expect(renewed.persistent).toBe(true);
+      near([...rows.values()][0].expiresAt, before + 7 * DAY);
+      // Na janela de tolerância (outra aba), também.
+      const concurrent = await service.refresh(first.refreshToken!);
+      expect(concurrent).toMatchObject({ refreshToken: null, persistent: true });
+    });
+
+    it('sem a opção, os cookies são de sessão do navegador (sem maxAge)', () => {
+      const { service } = createService();
+      const res = { cookie: jest.fn(), clearCookie: jest.fn() };
+
+      service.setAuthCookies(res as any, {
+        accessToken: 'a',
+        refreshToken: 'r',
+        persistent: false,
+      });
+
+      expect(cookieOptions(res, ACCESS_COOKIE)).not.toHaveProperty('maxAge');
+      expect(cookieOptions(res, REFRESH_COOKIE)).not.toHaveProperty('maxAge');
+      expect(cookieOptions(res, REFRESH_COOKIE)).not.toHaveProperty('expires');
+    });
+
+    it('com a opção, os cookies sobrevivem ao fechar o navegador', () => {
+      const { service } = createService();
+      const res = { cookie: jest.fn(), clearCookie: jest.fn() };
+
+      service.setAuthCookies(res as any, { accessToken: 'a', refreshToken: 'r', persistent: true });
+
+      expect(cookieOptions(res, ACCESS_COOKIE).maxAge).toBe(15 * 60 * 1000);
+      expect(cookieOptions(res, REFRESH_COOKIE).maxAge).toBe(7 * DAY);
+    });
   });
 
   describe('segredos da sessão', () => {
