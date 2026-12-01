@@ -133,6 +133,7 @@ Núcleo:
 | `OPENAI_API_KEY`                                                  | —                       | Chave da OpenAI (necessária quando `LLM_PROVIDER=openai`)                       |
 | `OPENAI_MODEL`                                                    | `gpt-4o-mini`           | Modelo usado na extração de intenção                                            |
 | `OPENAI_VISION_MODEL`                                             | —                       | Modelo para comprovantes/imagens (vazio → `OPENAI_MODEL`)                       |
+| `OPENAI_VISION_DETAIL`                                            | `auto`                  | Detalhe da imagem na visão (`low`, `high`, `auto`): custo × acerto              |
 | `OPENAI_TRANSCRIPTION_MODEL`                                      | `whisper-1`             | Transcrição de áudio                                                            |
 | `MEDIA_MAX_BYTES`                                                 | `16777216`              | Limite de download de mídia (16 MB)                                             |
 | `CONFIDENCE_THRESHOLD`                                            | `0.7`                   | Abaixo disso, o lançamento exige confirmação do usuário                         |

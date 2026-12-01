@@ -23,6 +23,9 @@ __pycache__/
 *.pyd
 .Python
 .venv/
+# Coleção de comprovantes reais para avaliar a leitura (docs/plans/021): tem
+# dados pessoais de terceiros e nunca vai para o git.
+apps/ai-agent/.eval/
 venv/
 *.egg-info/
 .eggs/
