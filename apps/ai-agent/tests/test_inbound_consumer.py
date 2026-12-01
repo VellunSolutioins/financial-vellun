@@ -67,6 +67,22 @@ def audit(monkeypatch):
     return fake
 
 
+@pytest.fixture(autouse=True)
+def identity(monkeypatch):
+    """Identidade do usuário sem chamar a API; registra quem foi consultado."""
+    from src.services.receipt_interpreter import Identity
+    import src.consumers.inbound_consumer as module
+
+    asked: list[str] = []
+
+    async def for_user(user_id):
+        asked.append(user_id)
+        return Identity(names=("Maria Exemplo",))
+
+    monkeypatch.setattr(module, "identity_service", _obj(for_user=for_user))
+    return asked
+
+
 @pytest.fixture
 def replies(monkeypatch):
     sent: list[tuple[str, str]] = []
@@ -242,7 +258,7 @@ async def test_audio_e_transcrito_no_consumer_e_entra_no_agrupamento(
 
 
 async def test_comprovante_publica_job_proprio_com_intent_e_confirmacao(
-    broker, consumer, group_store, audit, replies, monkeypatch
+    broker, consumer, group_store, audit, replies, identity, monkeypatch
 ):
     import src.consumers.inbound_consumer as module
     from src.schemas.financial_intent import FinancialIntent, IntentType, TransactionTypeEnum
@@ -261,9 +277,16 @@ async def test_comprovante_publica_job_proprio_com_intent_e_confirmacao(
     async def fake_evaluate(user_id):
         return True, None
 
+    resolved: list[dict] = []
+
     async def fake_resolve(**kwargs):
+        resolved.append(kwargs)
         return MediaResolution(
-            intent=intent, confirm_question="Confirma?", log_content="[comprovante]"
+            intent=intent,
+            confirm_question="Confirma?",
+            log_content="[comprovante]",
+            response_prefix="Li o comprovante.\n",
+            receipt={"is_receipt": True, "amount": 120.5},
         )
 
     async def fake_build_context(self, user_id, contact, phone):
@@ -296,6 +319,12 @@ async def test_comprovante_publica_job_proprio_com_intent_e_confirmacao(
     assert jobs[0].force_confirm is True
     assert jobs[0].confirm_question == "Confirma?"
     assert jobs[0].pre_extracted_intent["amount"] == 120.5
+    assert jobs[0].response_prefix == "Li o comprovante.\n"
+    assert jobs[0].receipt_reading == {"is_receipt": True, "amount": 120.5}
+    # A identidade vai ao resolvedor, mas não ao job publicado.
+    assert identity == ["u1"]
+    assert resolved[0]["identity"].names == ("Maria Exemplo",)
+    assert "Maria" not in broker.published[ROUTE_PROCESSING][0].body.decode()
 
 
 async def test_midia_ilegivel_responde_fallback_e_nao_agrupa(

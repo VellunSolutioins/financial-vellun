@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 
 from ...schemas.financial_intent import FinancialIntent
+from ...schemas.receipt_reading import ReceiptReading
 
 
 class LlmProvider(ABC):
@@ -27,4 +28,10 @@ class LlmProvider(ABC):
 
         Providers sem suporte a visão devem manter ``supports_vision = False``.
         """
+        raise NotImplementedError
+
+    async def read_receipt(
+        self, image_bytes: bytes, mime: str, caption: str | None, context: dict
+    ) -> ReceiptReading:
+        """Transcreve um comprovante, sem decidir o lançamento (plano 021)."""
         raise NotImplementedError

@@ -66,6 +66,12 @@ export class InternalController {
     return this.internalService.getSubscriptionAccess(userId);
   }
 
+  /** Nomes e documentos do usuário, para o agente ler comprovantes (plano 021). */
+  @Get('users/:userId/identity')
+  getIdentity(@Param('userId') userId: string) {
+    return this.internalService.getIdentity(userId);
+  }
+
   @Post('transactions/from-ai')
   createTransaction(@Body() dto: CreateAiTransactionDto) {
     return this.internalService.createTransactionFromAi(dto);

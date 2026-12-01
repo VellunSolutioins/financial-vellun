@@ -4,6 +4,8 @@ import asyncio
 
 import src.services.media_processor as mpm
 from src.schemas.financial_intent import FinancialIntent, IntentType, TransactionTypeEnum
+from src.services.media_resolver import IMAGE_FALLBACK, MediaResolution
+from src.services.receipt_interpreter import Identity
 from src.services.whatsapp_inbound import InboundMessage
 
 
@@ -52,6 +54,23 @@ class _FakeClassifier:
         return self._image_intent
 
 
+class _FakeResolver:
+    """Dublê do ``media_resolver``: o comprovante já lido e interpretado."""
+
+    def __init__(self, resolution):
+        self._resolution = resolution
+        self.identities: list = []
+
+    async def interpret_image(self, content, mime, caption, context, identity=None):
+        self.identities.append(identity)
+        return self._resolution
+
+
+class _FakeIdentity:
+    async def for_user(self, user_id):
+        return Identity(names=("Maria Exemplo",))
+
+
 class _FakeAudit:
     def __init__(self, duplicate=False):
         self._duplicate = duplicate
@@ -75,6 +94,7 @@ class _FakeProcessor:
     async def handle_intent(
         self, phone, user_id, intent, raw, last_inbound_id=None,
         *, response_prefix="", force_confirm=False, confirm_question=None, contact=None,
+        receipt_reading=None,
     ):
         self.handle_calls.append(
             {
@@ -84,6 +104,7 @@ class _FakeProcessor:
                 "confirm_question": confirm_question,
                 "last_inbound_id": last_inbound_id,
                 "contact": contact,
+                "receipt_reading": receipt_reading,
             }
         )
         if force_confirm:
@@ -104,7 +125,7 @@ def _restore(originals):
 
 
 def _run(contact, media, *, transcription=None, classifier=None, audit=None, processor=None,
-         item=None, gate=None):
+         item=None, gate=None, resolver=None):
     processor = processor or _FakeProcessor()
     originals = _patch(
         contact_service=_FakeContact(contact),
@@ -114,6 +135,8 @@ def _run(contact, media, *, transcription=None, classifier=None, audit=None, pro
         audit_service=audit or _FakeAudit(),
         message_processor=processor,
         subscription_gate=gate or _FakeGate(allowed=True),
+        media_resolver=resolver or _FakeResolver(MediaResolution(fallback_message=IMAGE_FALLBACK)),
+        identity_service=_FakeIdentity(),
     )
     try:
         reply = asyncio.run(mpm.media_processor.process("+5511", item))
@@ -152,17 +175,27 @@ def test_audio_creates_and_echoes_transcription():
 
 def test_image_asks_for_confirmation():
     item = InboundMessage(phone="+5511", kind="image", media_id="img1", message_id="wamid.I")
+    resolver = _FakeResolver(
+        MediaResolution(
+            intent=_expense_intent(),
+            confirm_question="Li o comprovante: R$ 100.00. Confirma o lançamento? (sim/não)",
+            response_prefix="",
+            receipt={"is_receipt": True, "amount": 100.0},
+        )
+    )
     reply, proc = _run(
         contact={"userId": "u1", "profileType": "personal"},
         media=(b"img-bytes", "image/jpeg"),
-        classifier=_FakeClassifier(image_intent=_expense_intent()),
+        resolver=resolver,
         item=item,
     )
     assert len(proc.handle_calls) == 1
     call = proc.handle_calls[0]
     assert call["force_confirm"] is True
     assert "Confirma o lançamento?" in call["confirm_question"]
-    assert "R$ 100.00" in call["confirm_question"]
+    # A leitura bruta segue para a extração; a identidade só foi ao resolvedor.
+    assert call["receipt_reading"] == {"is_receipt": True, "amount": 100.0}
+    assert resolver.identities == [Identity(names=("Maria Exemplo",))]
 
 
 def test_audio_transcription_failure_returns_fallback():
@@ -182,10 +215,9 @@ def test_image_vision_unavailable_returns_fallback():
     reply, proc = _run(
         contact={"userId": "u1"},
         media=(b"img", "image/jpeg"),
-        classifier=_FakeClassifier(image_intent=None),
         item=item,
     )
-    assert reply == mpm.IMAGE_FALLBACK
+    assert reply == IMAGE_FALLBACK
     assert proc.handle_calls == []
 
 

@@ -14,8 +14,11 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from ..config import settings
 from ..schemas.financial_intent import FinancialIntent, TransactionTypeEnum
 from .intent_classifier import intent_classifier
+from .metrics import metrics
+from .receipt_interpreter import Identity, to_intent
 from .transcription import transcription_service
 from .whatsapp_media import whatsapp_media
 
@@ -72,6 +75,10 @@ class MediaResolution:
     - ``fallback_message`` preenchido → responder isso ao usuário e encerrar;
     - ``transcript`` preenchido → áudio virou texto (entra no agrupamento);
     - ``intent`` preenchido → comprovante lido (vira job próprio, com confirmação).
+
+    No comprovante, ``response_prefix`` vai antes da resposta quando ela não
+    mostra o que foi lido (ex.: transferência entre contas do usuário), e
+    ``receipt`` é a leitura bruta, guardada na extração para auditoria.
     """
 
     fallback_message: str | None = None
@@ -79,6 +86,8 @@ class MediaResolution:
     intent: FinancialIntent | None = None
     confirm_question: str | None = None
     log_content: str = ""
+    response_prefix: str = ""
+    receipt: dict | None = None
 
 
 class MediaResolver:
@@ -90,6 +99,7 @@ class MediaResolver:
         media_mime: str | None,
         caption: str | None,
         context: dict,
+        identity: Identity | None = None,
     ) -> MediaResolution:
         if not media_id:
             return MediaResolution(fallback_message=UNSUPPORTED_MEDIA_MESSAGE)
@@ -102,7 +112,9 @@ class MediaResolver:
         if kind == "audio":
             return await self._resolve_audio(content, media_mime or mime)
         if kind == "image":
-            return await self._resolve_image(content, media_mime or mime, caption, context)
+            return await self.interpret_image(
+                content, media_mime or mime, caption, context, identity
+            )
         return MediaResolution(fallback_message=UNSUPPORTED_MEDIA_MESSAGE)
 
     async def _resolve_audio(self, content: bytes, mime: str) -> MediaResolution:
@@ -111,9 +123,37 @@ class MediaResolver:
             return MediaResolution(fallback_message=AUDIO_FALLBACK)
         return MediaResolution(transcript=transcript, log_content=transcript)
 
-    async def _resolve_image(
+    async def interpret_image(
+        self,
+        content: bytes,
+        mime: str,
+        caption: str | None,
+        context: dict,
+        identity: Identity | None = None,
+    ) -> MediaResolution:
+        """Comprovante → lançamento. Também usado pelo caminho legado do pipeline."""
+        if (settings.receipt_reader or "structured").strip().lower() == "legacy":
+            return await self._legacy_image(content, mime, caption, context)
+
+        reading = await intent_classifier.read_receipt(content, mime, caption, context)
+        if reading is None:
+            return MediaResolution(fallback_message=IMAGE_FALLBACK)
+        result = to_intent(reading, identity, caption, context)
+        metrics.incr(f"receipt_outcome_{result.outcome}")
+        if result.intent is None:
+            return MediaResolution(fallback_message=IMAGE_FALLBACK)
+        return MediaResolution(
+            intent=result.intent,
+            confirm_question=build_confirmation_question(result.intent),
+            log_content=caption or "[comprovante]",
+            response_prefix=result.response_prefix,
+            receipt=reading.model_dump(mode="json"),
+        )
+
+    async def _legacy_image(
         self, content: bytes, mime: str, caption: str | None, context: dict
     ) -> MediaResolution:
+        """``RECEIPT_READER=legacy``: o modelo lê e decide numa resposta só."""
         intent = await intent_classifier.classify_image(content, mime, caption, context)
         # Sem visão disponível, falha de leitura, ou sem valor → fallback.
         if intent is None or intent.amount is None:

@@ -109,6 +109,37 @@ export class InternalService {
   }
 
   /**
+   * Quem é o usuário, para o agente saber de que lado de um comprovante ele
+   * está: pagador ou recebedor (docs/plans/021). A comparação acontece no
+   * agente; o documento não vai para o modelo de visão.
+   *
+   * Fica fora de `findContactByPhone` de propósito: o contato é guardado no
+   * Redis junto da confirmação pendente, e o documento não deve ir para lá.
+   */
+  async getIdentity(userId: string) {
+    await this.assertCanUseProduct(userId);
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        name: true,
+        individualProfile: { select: { cpf: true } },
+        businessProfile: { select: { companyName: true, tradeName: true, cnpj: true } },
+      },
+    });
+    if (!user) throw new NotFoundException('Usuário não encontrado');
+
+    const names = [
+      user.name,
+      user.businessProfile?.companyName,
+      user.businessProfile?.tradeName,
+    ].filter((name): name is string => !!name?.trim());
+    const documents = [user.individualProfile?.cpf, user.businessProfile?.cnpj]
+      .map((document) => (document ?? '').replace(/\D/g, ''))
+      .filter((digits) => digits.length > 0);
+    return { names: [...new Set(names)], documents };
+  }
+
+  /**
    * Contas comuns e cartões ativos do usuário, marcados com `kind`. O `id` é
    * sempre o da `Account` — no cartão, a conta interna dele —, que é o que o
    * lançamento grava. Cartão arquivado não aparece: não recebe compra.

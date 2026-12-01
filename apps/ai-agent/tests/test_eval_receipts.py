@@ -67,7 +67,35 @@ def test_score_acerto_completo():
         "false_launch": False,
         "amount_ok": True,
         "date_ok": True,
+        "status_ok": None,
+        "operation_ok": None,
     }
+
+
+def test_score_status_e_operacao_so_na_leitura_estruturada():
+    expected = {
+        "outcome": "expense",
+        "amount": None,
+        "date": None,
+        "status": "scheduled",
+        "operation": "pix",
+    }
+    reading = {"status": "completed", "operation": "pix"}
+    structured = er.score(expected, "expense", 1.0, None, reading, structured=True)
+    assert structured["status_ok"] is False
+    assert structured["operation_ok"] is True
+    # Sem leitura (falha da API), conta como erro.
+    assert er.score(expected, "not_receipt", None, None, None, structured=True)["status_ok"] is False
+    # Na leitura antiga não há o que medir.
+    assert er.score(expected, "expense", 1.0, None)["status_ok"] is None
+
+
+def test_load_identity_aceita_documento_unico_ou_lista(tmp_path: Path):
+    assert er.load_identity(tmp_path) == {"names": [], "documents": []}
+    (tmp_path / "identity.json").write_text(
+        json.dumps({"names": ["Maria"], "document": "1", "documents": ["2"]}), "utf-8"
+    )
+    assert er.load_identity(tmp_path) == {"names": ["Maria"], "documents": ["2", "1"]}
 
 
 def test_score_sentido_invertido():

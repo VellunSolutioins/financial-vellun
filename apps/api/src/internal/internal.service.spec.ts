@@ -101,6 +101,52 @@ describe('InternalService', () => {
     });
   });
 
+  describe('getIdentity (leitura de comprovantes)', () => {
+    // Documentos fictícios, com dígito verificador inválido.
+    it('pessoa física: nome e dígitos do CPF', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        name: 'Maria Exemplo',
+        individualProfile: { cpf: '111.222.333-44' },
+        businessProfile: null,
+      });
+
+      await expect(service.getIdentity('u1')).resolves.toEqual({
+        names: ['Maria Exemplo'],
+        documents: ['11122233344'],
+      });
+    });
+
+    it('pessoa jurídica: nome, razão social, nome fantasia e CNPJ, sem repetir', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        name: 'Loja Exemplo',
+        individualProfile: null,
+        businessProfile: {
+          companyName: 'Exemplo Comércio Ltda',
+          tradeName: 'Loja Exemplo',
+          cnpj: '12.345.678/0001-00',
+        },
+      });
+
+      await expect(service.getIdentity('u1')).resolves.toEqual({
+        names: ['Loja Exemplo', 'Exemplo Comércio Ltda'],
+        documents: ['12345678000100'],
+      });
+    });
+
+    it('sem assinatura, recusa', async () => {
+      access.canUseProduct.mockResolvedValue({ allowed: false });
+
+      await expect(service.getIdentity('u1')).rejects.toThrow();
+      expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('usuário inexistente responde 404', async () => {
+      prisma.user.findUnique.mockResolvedValue(null);
+
+      await expect(service.getIdentity('u1')).rejects.toThrow('Usuário não encontrado');
+    });
+  });
+
   describe('listRecentMessagesByPhone', () => {
     it('normaliza o telefone ao buscar o contato', async () => {
       prisma.whatsappContact.findUnique.mockResolvedValue(null);

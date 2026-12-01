@@ -7,6 +7,7 @@ from datetime import date
 
 from ...config import settings
 from ...schemas.financial_intent import FinancialIntent
+from ...schemas.receipt_reading import ReceiptReading
 from ..clock import today_local, weekday_pt
 from .base import LlmProvider
 
@@ -33,6 +34,54 @@ se estiver ilegível.
 "3x", "parcela 1/3"), com `installments` e `amount_basis` ("total" se o valor \
 lido for o total da compra, "installment" se for o de uma parcela); senão "avulso".
 - `confidence`: 0.0 a 1.0, sua confiança na leitura da imagem.
+"""
+
+RECEIPT_READING_PROMPT = """Você TRANSCREVE comprovantes financeiros brasileiros \
+(imagem) no schema ReceiptReading. Não decida se o dinheiro saiu ou entrou na \
+conta do usuário: só copie o que está escrito. O layout muda de banco para banco; \
+guie-se pelos rótulos.
+
+Vocabulário dos comprovantes:
+- Pagador, Origem, "De", Remetente, Quem pagou → `payer`.
+- Recebedor, Favorecido, Beneficiário, Destino, "Para", Quem recebeu → `payee`.
+- "Pix enviado", "Transferência enviada", "Você pagou", "Pagamento realizado" → \
+`direction_label` "sent". "Pix recebido", "Você recebeu", "Transferência \
+recebida", "Crédito em conta" → "received". Sem uma dessas indicações escritas, \
+"unknown".
+- "Agendado", "Agendamento", "Pagamento agendado para" → `status` "scheduled", \
+com `scheduled_date`. "Efetuado", "Realizado", "Concluído", "Aprovado" → \
+"completed".
+
+Campos:
+- `is_receipt`: true para comprovante, recibo, cupom ou nota fiscal, via de \
+maquininha ou boleto pago legível; false para qualquer outra imagem.
+- `operation`: "pix"; "ted_doc" (TED/DOC); "internal_transfer" (entre contas do \
+mesmo banco); "boleto" (pagamento de boleto bancário); "utility_bill" (convênio: \
+luz, água, gás, telefone, internet, tributo como DAS, DARF, IPTU); \
+"card_invoice" (pagamento de fatura de cartão de crédito); "card_purchase" (via \
+de maquininha, débito ou crédito); "store_receipt" (cupom ou nota fiscal de \
+loja); "deposit"; "withdrawal" (saque); "other".
+- `operation_label`: o título como aparece.
+- `amount`: valor total pago ou transferido, com ponto decimal (no Brasil a \
+vírgula é o decimal: "1.234,56" → 1234.56).
+- `date`: data da operação (YYYY-MM-DD). `due_date`: vencimento do boleto. \
+`scheduled_date`: data agendada.
+- `payer` e `payee`: `name` e `document_masked` exatamente como aparecem, \
+inclusive asteriscos e pontuação ("***.456.789-**"); `institution` é o banco. \
+Deixe nulo o que não estiver legível e nunca complete dígitos escondidos.
+- `merchant`: o estabelecimento, em cupom fiscal ou via de maquininha.
+- `card_last_digits` e `installments` (número de parcelas), quando aparecerem.
+- `transaction_id`: ID da transação ou E2E do Pix, autenticação ou NSU, como \
+aparece.
+- `category_name`: a categoria mais provável entre as do usuário, com o nome \
+exato da lista (de despesa para pagamento e compra, de receita para \
+recebimento); nulo se nada encaixar com clareza.
+- `account_name`: a conta ou o cartão do usuário envolvido, com o nome exato de \
+"Contas e cartões disponíveis", quando a instituição ou o cartão do comprovante \
+permitirem identificar; senão nulo.
+- `card_name`: só em "card_invoice", o cartão da lista cuja fatura foi paga \
+(pelo emissor), sem o sufixo "(cartão de crédito)"; senão nulo.
+- `legibility`: 0.0 a 1.0, quão legível está a imagem.
 """
 
 SYSTEM_PROMPT = """Você é um assistente financeiro que extrai informações \
@@ -217,19 +266,50 @@ class OpenAiProvider(LlmProvider):
     async def extract_intent_from_image(
         self, image_bytes: bytes, mime: str, caption: str | None, context: dict
     ) -> FinancialIntent:
-        b64 = base64.b64encode(image_bytes).decode()
-        data_url = f"data:{mime or 'image/jpeg'};base64,{b64}"
+        """Leitura antiga: o modelo lê e decide o lançamento numa resposta só.
 
+        Mantida para ``RECEIPT_READER=legacy`` (rollback sem deploy) e para a
+        linha de base do ``scripts/eval_receipts.py``. Sai numa release futura.
+        """
         text_block = (
             self._context_header(context)
             + (f"Legenda enviada pelo usuário: {caption}\n" if caption else "")
             + "Extraia o lançamento a partir do comprovante na imagem."
         )
+        parsed = await self._parse_image(
+            VISION_SYSTEM_PROMPT, text_block, image_bytes, mime, FinancialIntent
+        )
+        if parsed is None:
+            raise ValueError("LLM não retornou um resultado estruturado para a imagem")
+        return parsed
 
+    async def read_receipt(
+        self, image_bytes: bytes, mime: str, caption: str | None, context: dict
+    ) -> ReceiptReading:
+        """Transcreve o comprovante, sem decidir o lançamento (plano 021).
+
+        Recebe o catálogo do usuário (para sugerir categoria e conta), mas
+        **não** a identidade: quem é pagador ou recebedor é decidido no agente.
+        """
+        text_block = (
+            self._context_header(context)
+            + (f"Legenda enviada pelo usuário: {caption}\n" if caption else "")
+            + "Transcreva o comprovante da imagem."
+        )
+        parsed = await self._parse_image(
+            RECEIPT_READING_PROMPT, text_block, image_bytes, mime, ReceiptReading
+        )
+        if parsed is None:
+            raise ValueError("LLM não retornou a leitura estruturada do comprovante")
+        return parsed
+
+    async def _parse_image(self, system_prompt, text_block, image_bytes, mime, response_format):
+        b64 = base64.b64encode(image_bytes).decode()
+        data_url = f"data:{mime or 'image/jpeg'};base64,{b64}"
         completion = await self._client.beta.chat.completions.parse(
             model=settings.openai_vision_model or self._model,
             messages=[
-                {"role": "system", "content": VISION_SYSTEM_PROMPT},
+                {"role": "system", "content": system_prompt},
                 {
                     "role": "user",
                     "content": [
@@ -244,14 +324,13 @@ class OpenAiProvider(LlmProvider):
                     ],
                 },
             ],
-            response_format=FinancialIntent,
+            response_format=response_format,
             temperature=settings.openai_temperature,
+            # Imagem move mais bytes que texto. Por chamada, e não com
+            # `with_options`, que criaria outro client.
+            timeout=settings.openai_media_timeout_seconds,
         )
-
-        parsed = completion.choices[0].message.parsed
-        if parsed is None:
-            raise ValueError("LLM não retornou um resultado estruturado para a imagem")
-        return parsed
+        return completion.choices[0].message.parsed
 
     @staticmethod
     def _context_header(context: dict) -> str:
