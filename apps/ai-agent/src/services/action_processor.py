@@ -35,6 +35,7 @@ from ..schemas.financial_intent import (
 )
 from . import reply_parsers as parsers
 from .api_client import api_client
+from .audit_service import audit_service
 from .clock import today_local
 from .confirmation_rules import format_brl, total_amount
 from .conversation_manager import conversation_manager
@@ -243,8 +244,13 @@ class ActionProcessor:
         intent: FinancialIntent,
         reference: date,
         raw_message: str,
+        *,
+        receipt_ref: str | None = None,
     ) -> ActionOutcome:
         """"Paguei a luz": procura a conta em aberto e pergunta antes de dar baixa.
+
+        ``receipt_ref`` é o comprovante que originou o pedido (plano 021): fica
+        na ação para ser registrado quando a baixa acontecer.
 
         Sem nada parecido em aberto, ou com a flag desligada, segue como
         lançamento novo — o comportamento de antes da Fase 2.
@@ -286,6 +292,7 @@ class ActionProcessor:
             "date": _payment_date(intent, reference),
             "account": await self._named_account(user_id, intent.account_name),
             "fallback": None,
+            "receipt_ref": receipt_ref,
         }
         if len(candidates) == 1:
             return await self._ask_confirm(phone, contact, action, target=candidates[0])
@@ -306,6 +313,8 @@ class ActionProcessor:
         raw_message: str,
         original_message: str,
         reference: date,
+        *,
+        receipt_ref: str | None = None,
     ) -> str | None:
         """Antes de criar um gasto ou receita **em conta**, oferece dar baixa no
         item em aberto que ele provavelmente quita ("paguei 120 de luz" com a
@@ -365,6 +374,8 @@ class ActionProcessor:
                 "original": original_message,
                 "reference": reference.isoformat(),
             },
+            # Comprovante de origem: segue na baixa e no "não" (lançamento novo).
+            "receipt_ref": receipt_ref,
         }
         await conversation_manager.set_action(phone, action, contact)
         what = "o recebimento" if income else "o pagamento"
@@ -385,6 +396,8 @@ class ActionProcessor:
         intent: FinancialIntent,
         reference: date,
         raw_message: str,
+        *,
+        receipt_ref: str | None = None,
     ) -> ActionOutcome:
         """"Paguei a fatura do Nubank": escolhe cartão, fatura e conta, e confirma."""
         try:
@@ -410,6 +423,7 @@ class ActionProcessor:
             "account": await self._named_account(user_id, intent.account_name),
             "invoices": invoices,
             "fallback": None,
+            "receipt_ref": receipt_ref,
         }
 
         hint = intent.card_name or intent.account_name or ""
@@ -636,6 +650,7 @@ class ActionProcessor:
             body["accountId"] = action["account"]["id"]
         await _post(f"/internal/users/{user_id}/transactions/{target['id']}/settlements", body)
         metrics.incr("settlement_done")
+        await self._record_receipt(user_id, action, target["id"], key)
 
         account = (action.get("account") or {}).get("name") or target.get("accountName")
         flow = ""
@@ -672,6 +687,27 @@ class ActionProcessor:
         if amount < invoice["remaining"] - TOLERANCE:
             text += f" Ainda faltam {format_brl(invoice['remaining'] - amount)} nessa fatura."
         return text
+
+    @staticmethod
+    async def _record_receipt(user_id: str, action: dict, transaction_id: str, key: str) -> None:
+        """A baixa veio de um comprovante: registra, para avisar se ele voltar.
+
+        Sem isso, o mesmo boleto mandado de novo (a conta já paga não está mais
+        em aberto) viraria um gasto novo sem o aviso de repetido (plano 021).
+        """
+        ref = action.get("receipt_ref")
+        if not ref:
+            return
+        await audit_service.log_extraction(
+            user_id=user_id,
+            raw_input="comprovante (imagem)",
+            extracted_payload={"settledTransactionId": transaction_id, "amount": action.get("amount")},
+            confidence=1.0,
+            status="confirmed",
+            transaction_id=transaction_id,
+            idempotency_key=f"{key}:receipt",
+            receipt_ref=ref,
+        )
 
     @staticmethod
     async def _named_account(user_id: str, name: str | None) -> dict | None:

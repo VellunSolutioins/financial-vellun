@@ -18,8 +18,21 @@ from ..config import settings
 from ..schemas.financial_intent import FinancialIntent, TransactionTypeEnum
 from .intent_classifier import intent_classifier
 from .metrics import metrics
-from .receipt_interpreter import Identity, to_intent
+from .receipt_history import duplicate_notice, receipt_history
+from .receipt_interpreter import (
+    ASK_DIRECTION,
+    EXPENSE,
+    INCOME,
+    SETTLE_BILL,
+    Identity,
+    confirmation_text,
+    receipt_ref,
+    to_intent,
+)
 from .transcription import transcription_service
+
+#: Resultados que viram lançamento novo: só neles o aviso de repetido faz sentido.
+_LAUNCHES = frozenset({EXPENSE, INCOME, ASK_DIRECTION, SETTLE_BILL})
 from .whatsapp_media import whatsapp_media
 
 logger = logging.getLogger(__name__)
@@ -97,6 +110,9 @@ class MediaResolution:
     log_content: str = ""
     response_prefix: str = ""
     receipt: dict | None = None
+    #: Identifica o comprovante (``receipt_interpreter.receipt_ref``): vai até a
+    #: extração confirmada, para perceber quando ele chega de novo.
+    receipt_ref: str | None = None
 
 
 class MediaResolver:
@@ -109,6 +125,7 @@ class MediaResolver:
         caption: str | None,
         context: dict,
         identity: Identity | None = None,
+        user_id: str | None = None,
     ) -> MediaResolution:
         if not media_id:
             return MediaResolution(fallback_message=UNSUPPORTED_MEDIA_MESSAGE)
@@ -122,7 +139,7 @@ class MediaResolver:
             return await self._resolve_audio(content, media_mime or mime)
         if kind == "image":
             return await self.interpret_image(
-                content, media_mime or mime, caption, context, identity
+                content, media_mime or mime, caption, context, identity, user_id
             )
         return MediaResolution(fallback_message=UNSUPPORTED_MEDIA_MESSAGE)
 
@@ -139,8 +156,12 @@ class MediaResolver:
         caption: str | None,
         context: dict,
         identity: Identity | None = None,
+        user_id: str | None = None,
     ) -> MediaResolution:
-        """Comprovante → lançamento. Também usado pelo caminho legado do pipeline."""
+        """Comprovante → lançamento. Também usado pelo caminho legado do pipeline.
+
+        Com ``user_id``, avisa quando o mesmo comprovante já foi lançado.
+        """
         if (settings.receipt_reader or "structured").strip().lower() == "legacy":
             return await self._legacy_image(content, mime, caption, context)
 
@@ -151,12 +172,24 @@ class MediaResolver:
         metrics.incr(f"receipt_outcome_{result.outcome}")
         if result.intent is None:
             return MediaResolution(fallback_message=IMAGE_FALLBACK)
+
+        # A pergunta mostra o que foi lido: com quem, em que sentido (Fase 3).
+        question = confirmation_text(reading, result) or build_confirmation_question(
+            result.intent
+        )
+        ref = receipt_ref(reading)
+        if user_id and ref and question and result.outcome in _LAUNCHES:
+            # Mesmo comprovante já lançado: avisa e deixa o usuário decidir.
+            launched = await receipt_history.find_launched(user_id, ref)
+            if launched is not None:
+                question = duplicate_notice(launched) + question
         return MediaResolution(
             intent=result.intent,
-            confirm_question=build_confirmation_question(result.intent),
+            confirm_question=question,
             log_content=caption or "[comprovante]",
             response_prefix=result.response_prefix,
             receipt=reading.model_dump(mode="json"),
+            receipt_ref=ref,
         )
 
     async def _legacy_image(

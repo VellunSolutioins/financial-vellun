@@ -141,6 +141,12 @@ KNOWN_COUNTERS = (
     # lado uma confirmação que esperava resposta (plano 021, Fase 0).
     "receipt_disabled",
     "pending_replaced_by_receipt",
+    # Fase 3: comprovante que já tinha virado lançamento, e confirmação que o
+    # usuário corrigiu ("não, foi recebido"). A segunda é o melhor sinal de erro
+    # de leitura em produção; `confirmation_corrected` conta texto e foto.
+    "receipt_duplicate",
+    "receipt_corrected_on_confirm",
+    "confirmation_corrected",
     # Agrupamento
     # `flusher_polls` e `flusher_groups_found` respondem se vale sair do
     # polling: a razão entre eles é a fração de ciclos que encontrou trabalho.

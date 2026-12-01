@@ -234,9 +234,30 @@ def test_legenda_explicita_vence_a_inferencia(caption, expected):
     assert to_intent(_reading(payee=SOMEONE), Identity(), caption).outcome == expected
 
 
-def test_legenda_vence_o_documento():
-    reading = _reading(payer=ME, payee=SOMEONE)
-    assert to_intent(reading, USER, "recebi de volta").outcome == ri.INCOME
+def test_documento_vence_a_legenda_ambigua():
+    """Revisão: "pagamento do cliente Ana" num Pix recebido pelo usuário virava despesa."""
+    reading = _reading(payer=SOMEONE, payee=ME)
+    assert to_intent(reading, USER, "pagamento do cliente Ana").outcome == ri.INCOME
+    # Mesmo uma legenda com o sentido explícito não desmente o documento.
+    assert to_intent(reading, USER, "paguei").outcome == ri.INCOME
+
+
+def test_legenda_ambigua_nao_decide_sem_prova():
+    # "Pagamento" e "compra" descrevem, não dizem o sentido: o agente pergunta.
+    assert to_intent(_reading(payee=SOMEONE), Identity(), "pagamento").outcome == ri.ASK_DIRECTION
+
+
+def test_juros_na_legenda_nao_e_movimentacao():
+    """Revisão: "juros do empréstimo" virava transferência entre contas."""
+    reading = _reading(operation=ReceiptOperation.boleto, payer=ME)
+    result = to_intent(reading, USER, "juros do empréstimo")
+    assert result.outcome == ri.SETTLE_BILL
+
+
+def test_movimentacao_pela_legenda_nao_afirma_contas_proprias():
+    result = to_intent(_reading(payer=ME, payee=SOMEONE), USER, "resgate do investimento")
+    assert result.outcome == ri.OWN_TRANSFER
+    assert result.response_prefix == ri.MOVEMENT_CAPTION_PREFIX
 
 
 def test_agendamento_lanca_na_data_agendada():
@@ -262,3 +283,80 @@ def test_empresa_recebendo_por_cnpj():
     company = ReceiptParty(name="EXEMPLO COMERCIO LTDA", document_masked=_cnpj(USER_CNPJ))
     result = to_intent(_reading(payer=SOMEONE, payee=company), COMPANY)
     assert result.outcome == ri.INCOME
+
+
+# ── Referência do comprovante (Fase 3) ──────────────────────────────────────
+
+
+def test_referencia_usa_o_id_da_transacao_normalizado():
+    a = _reading(transaction_id="E0000 0000-2026.1128")
+    b = _reading(transaction_id="e00000000-20261128", amount=999.0)
+    assert ri.receipt_ref(a) == "id:E00000000202611" + "28"
+    assert ri.receipt_ref(a) == ri.receipt_ref(b)  # o ID decide, não o valor
+
+
+def test_referencia_sem_id_usa_valor_data_e_recebedor():
+    base = _reading(payee=SOMEONE, transaction_id="123")  # ID curto demais
+    same = _reading(payee=SOMEONE)
+    other_amount = _reading(payee=SOMEONE, amount=151.0)
+    other_payee = _reading(payee=ME)
+    ref = ri.receipt_ref(base)
+    assert ref is not None and ref.startswith("h:")
+    assert ref == ri.receipt_ref(same)
+    assert ref != ri.receipt_ref(other_amount)
+    assert ref != ri.receipt_ref(other_payee)
+
+
+def test_sem_valor_ou_data_nao_ha_referencia():
+    assert ri.receipt_ref(_reading(amount=None)) is None
+    assert ri.receipt_ref(_reading(date=None)) is None
+
+
+# ── Texto da confirmação (Fase 3) ───────────────────────────────────────────
+
+
+def _text(reading, identity=USER, caption=None, context=None):
+    return ri.confirmation_text(reading, to_intent(reading, identity, caption, context))
+
+
+def test_confirmacao_de_pix_enviado_mostra_para_quem():
+    text = _text(_reading(payer=ME, payee=SOMEONE))
+    assert text == (
+        "Li um Pix para *Joao Teste Ficticio*: despesa de R$ 150,00 em 28/11/2026. "
+        "Confirma o lançamento? (sim/não)"
+    )
+
+
+def test_confirmacao_de_pix_recebido_mostra_de_quem_e_a_categoria():
+    context = {"expense_categories": [], "income_categories": ["Vendas"]}
+    reading = _reading(payer=SOMEONE, payee=ME, amount=2000.0, category_name="Vendas")
+    text = _text(reading, context=context)
+    assert text.startswith("Li um Pix de *Joao Teste Ficticio*: receita de R$ 2.000,00")
+    assert ", categoria Vendas." in text
+
+
+def test_confirmacao_de_compra_mostra_onde():
+    reading = _reading(operation=ReceiptOperation.store_receipt, merchant="MERCADO BOM")
+    assert _text(reading).startswith("Li uma compra em *Mercado Bom*: despesa de R$ 150,00")
+
+
+def test_confirmacao_de_agendamento_avisa_que_fica_em_aberto():
+    reading = _reading(
+        payer=ME, payee=SOMEONE, status=ReceiptStatus.scheduled, scheduled_date="2026-12-05"
+    )
+    assert "agendamento para 05/12/2026, que fica em aberto até lá" in _text(reading)
+
+
+def test_sentido_incerto_pergunta_na_primeira_mensagem():
+    third = ReceiptParty(name="ANA TERCEIRA", document_masked=_masked_cpf(_digits(7, 11)))
+    text = _text(_reading(payer=SOMEONE, payee=third))
+    assert text == (
+        "Li um Pix de R$ 150,00 em 28/11/2026 entre *Joao Teste Ficticio* e "
+        "*Ana Terceira*, mas não sei se o dinheiro saiu ou entrou na sua conta. "
+        "Foi uma *despesa* ou uma *receita*?"
+    )
+
+
+def test_transferencia_propria_e_fatura_nao_tem_texto_de_lancamento():
+    assert _text(_reading(payer=ME, payee=ME)) is None
+    assert _text(_reading(operation=ReceiptOperation.card_invoice)) is None

@@ -99,6 +99,9 @@ class ProcessingJobV1(_VersionedMessage):
     # Leitura bruta do comprovante (plano 021), guardada na extração para
     # auditoria. Só o que a imagem mostra: a identidade do usuário nunca vem aqui.
     receipt_reading: dict[str, Any] | None = Field(default=None, alias="receiptReading")
+    # Identifica o comprovante (ID da transação ou impressão), para avisar
+    # quando ele chega de novo (plano 021, Fase 3).
+    receipt_ref: str | None = Field(default=None, alias="receiptRef")
 
     @model_validator(mode="after")
     def _check_content(self) -> ProcessingJobV1:

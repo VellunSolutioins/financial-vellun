@@ -140,6 +140,37 @@ export class InternalService {
   }
 
   /**
+   * O comprovante `receiptRef` já virou lançamento? Devolve o mais recente,
+   * ou `404`. Só conta extração **confirmada** e ainda ligada a um lançamento:
+   * se o usuário excluiu o lançamento, mandar o comprovante de novo não é
+   * repetição (plano 021, Fase 3).
+   */
+  async findLaunchedReceipt(userId: string, receiptRef: string) {
+    await this.assertCanUseProduct(userId);
+    const extraction = await this.prisma.aiExtractedTransaction.findFirst({
+      where: { userId, receiptRef, status: 'confirmed', transactionId: { not: null } },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        createdAt: true,
+        transaction: {
+          select: { id: true, amount: true, description: true, transactionDate: true },
+        },
+      },
+    });
+    if (!extraction?.transaction) {
+      throw new NotFoundException('Comprovante não lançado');
+    }
+    const { transaction } = extraction;
+    return {
+      launchedAt: extraction.createdAt.toISOString(),
+      transactionId: transaction.id,
+      amount: Number(transaction.amount),
+      description: transaction.description,
+      transactionDate: transaction.transactionDate.toISOString().slice(0, 10),
+    };
+  }
+
+  /**
    * Contas comuns e cartões ativos do usuário, marcados com `kind`. O `id` é
    * sempre o da `Account` — no cartão, a conta interna dele —, que é o que o
    * lançamento grava. Cartão arquivado não aparece: não recebe compra.
@@ -571,6 +602,7 @@ export class InternalService {
           transactionId: dto.transactionId,
           sourceMessageId: dto.sourceMessageId,
           idempotencyKey: dto.idempotencyKey,
+          receiptRef: dto.receiptRef,
         },
       });
       return { id: extraction.id };

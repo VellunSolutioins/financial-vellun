@@ -20,6 +20,7 @@ from ..schemas.financial_intent import (
     FinancialIntent,
     IntentType,
     RecurrenceTypeEnum,
+    TransactionTypeEnum,
 )
 from . import reply_parsers as parsers
 from .action_processor import action_processor
@@ -209,6 +210,9 @@ NEW_MESSAGE = "new_message"
 #: A resposta à pergunta do valor já é um lançamento inteiro ("compra de 50 no
 #: mercado"): ela vale como lançamento, completada pelo que o pendente sabia.
 FULL_REPLY = "full_reply"
+#: "Não, foi recebido" a um "Confirma?": a resposta corrige o lançamento. Ele
+#: é ajustado e perguntado de novo, em vez de cancelado (plano 021, Fase 3).
+CORRECTED = "corrected"
 
 
 @dataclass
@@ -272,6 +276,7 @@ class MessageProcessor:
                 force_confirm=job.force_confirm,
                 confirm_question=job.confirm_question,
                 receipt_reading=job.receipt_reading,
+                receipt_ref=job.receipt_ref,
                 received_at=job.first_received_at,
             )
         finally:
@@ -309,6 +314,7 @@ class MessageProcessor:
         force_confirm: bool = False,
         confirm_question: str | None = None,
         receipt_reading: dict | None = None,
+        receipt_ref: str | None = None,
         received_at: datetime | None = None,
     ) -> str:
         """Núcleo do processamento; devolve a resposta enviada ao usuário.
@@ -387,9 +393,13 @@ class MessageProcessor:
             # um lançamento novo por texto, e avisa. Antes ela era substituída
             # sem aviso, e numa sequência de fotos só a última era confirmada.
             state = await conversation_manager.get(phone)
+            pending_ref = state.receipt_ref or (state.pending_action or {}).get("receipt_ref")
+            # O mesmo comprovante (retry do job, ou a foto reenviada com a pergunta
+            # aberta) não é "o lançamento anterior": pergunta de novo, sem aviso.
+            same_receipt = bool(receipt_ref) and pending_ref == receipt_ref
             if state.awaiting_confirmation:
                 await conversation_manager.clear(phone)
-                if state.belongs_to(contact):
+                if state.belongs_to(contact) and not same_receipt:
                     metrics.incr("pending_replaced_by_receipt")
                     notice = (
                         DISCARDED_ACTION_NOTICE
@@ -422,7 +432,9 @@ class MessageProcessor:
                     phone, contact, state, message, idempotency_key
                 )
                 if outcome.resume_intent is not None:
-                    # "Não" à oferta de baixa: cria o lançamento que ia criar.
+                    # "Não" à oferta de baixa: cria o lançamento que ia criar,
+                    # com o comprovante de origem, se veio de um.
+                    receipt_ref = state.pending_action.get("receipt_ref")
                     intent = outcome.resume_intent
                     original_message = outcome.original_message
                     reference = outcome.reference_date or reference
@@ -446,6 +458,9 @@ class MessageProcessor:
                 if result.outcome == UNPARSED:
                     return await self._ask_again(phone, state, result, response_prefix)
 
+                if result.outcome == CORRECTED:
+                    return await self._confirm_again(phone, state, result, response_prefix)
+
                 if result.outcome == FULL_REPLY:
                     metrics.incr("pending_amount_answered_with_full_message")
                     await conversation_manager.clear(phone)
@@ -458,9 +473,12 @@ class MessageProcessor:
                         # valor, como numa resposta curta.
                         intent = result.intent
                         original_message = state.original_message
+                        receipt_ref = state.receipt_ref
                     else:
                         intent, subject_in_reply = completed
                         original_message = None if subject_in_reply else state.original_message
+                        # A resposta trouxe outro assunto: é outro lançamento.
+                        receipt_ref = None if subject_in_reply else state.receipt_ref
                 elif result.outcome == NEW_MESSAGE:
                     # Um lançamento novo no meio da pergunta: antes ele virava a
                     # resposta e sobrescrevia o valor do pendente.
@@ -474,6 +492,8 @@ class MessageProcessor:
                 else:
                     intent = result.intent
                     original_message = state.original_message
+                    # A resposta completa o pendente: o comprovante de origem segue junto.
+                    receipt_ref = state.receipt_ref
                     reference = pending_reference
                     # O "sim" a uma confirmação vale para o total que ela mostrou;
                     # se uma resposta seguinte mudar o valor, pergunta de novo.
@@ -499,6 +519,7 @@ class MessageProcessor:
             contact=contact,
             original_message=original_message,
             receipt_reading=receipt_reading,
+            receipt_ref=receipt_ref,
             reference_date=reference,
             confirmed_amount=confirmed_amount,
             check_open_items=check_open_items,
@@ -527,6 +548,29 @@ class MessageProcessor:
             reference_date=state.reference_date,
             attempts=attempts,
             confirmed_amount=state.confirmed_amount,
+            receipt_ref=state.receipt_ref,
+        )
+        return await self._respond(phone, response_prefix + (result.retry_question or ""))
+
+    async def _confirm_again(
+        self, phone: str, state: ConversationState, result: MergeResult, response_prefix: str
+    ) -> str:
+        """A resposta corrigiu o lançamento ("não, foi recebido"): mostra e pergunta de novo."""
+        metrics.incr("confirmation_corrected")
+        if state.receipt_ref:
+            metrics.incr("receipt_corrected_on_confirm")
+        await conversation_manager.set_pending(
+            phone,
+            result.intent,
+            {
+                "userId": state.user_id,
+                "contactId": state.contact_id,
+                "linkVersion": state.link_version,
+            },
+            awaiting_field=FIELD_CONFIRM,
+            original_message=state.original_message,
+            reference_date=state.reference_date,
+            receipt_ref=state.receipt_ref,
         )
         return await self._respond(phone, response_prefix + (result.retry_question or ""))
 
@@ -557,6 +601,7 @@ class MessageProcessor:
         confirmed_amount: float | None = None,
         check_open_items: bool = True,
         receipt_reading: dict | None = None,
+        receipt_ref: str | None = None,
     ) -> str:
         """Trata um ``FinancialIntent`` já extraído (texto, áudio ou imagem).
 
@@ -588,13 +633,13 @@ class MessageProcessor:
         if intent.intent == IntentType.pay_invoice:
             metrics.incr("intent_pay_invoice")
             outcome = await action_processor.start_invoice(
-                phone, contact, user_id, intent, reference, raw_message
+                phone, contact, user_id, intent, reference, raw_message, receipt_ref=receipt_ref
             )
             return await self._respond(phone, response_prefix + outcome.text)
         if intent.intent == IntentType.settle_bill:
             metrics.incr("intent_settle_bill")
             outcome = await action_processor.start_settle(
-                phone, contact, user_id, intent, reference, raw_message
+                phone, contact, user_id, intent, reference, raw_message, receipt_ref=receipt_ref
             )
             if outcome.resume_intent is None:
                 return await self._respond(phone, response_prefix + outcome.text)
@@ -641,6 +686,7 @@ class MessageProcessor:
                 original_message=original,
                 reference_date=reference.isoformat(),
                 confirmed_amount=confirmed_amount,
+                receipt_ref=receipt_ref,
             )
             await audit_service.log_extraction(
                 user_id=user_id,
@@ -650,6 +696,7 @@ class MessageProcessor:
                 status="pending",
                 source_message_id=last_inbound_id,
                 idempotency_key=idempotency_key,
+                receipt_ref=receipt_ref,
             )
             return await self._respond(phone, response_prefix + question.text)
 
@@ -658,7 +705,14 @@ class MessageProcessor:
             # ("paguei 120 de luz" com a Luz de R$ 120 lançada): pergunta
             # antes, em vez de duplicar.
             offer = await action_processor.offer_settlement(
-                phone, contact, user_id, intent, raw_message, original, reference
+                phone,
+                contact,
+                user_id,
+                intent,
+                raw_message,
+                original,
+                reference,
+                receipt_ref=receipt_ref,
             )
             if offer is not None:
                 return await self._respond(phone, response_prefix + offer)
@@ -672,6 +726,7 @@ class MessageProcessor:
             status="confirmed",
             source_message_id=last_inbound_id,
             idempotency_key=idempotency_key,
+            receipt_ref=receipt_ref,
         )
 
         result = await transaction_creator.create_from_intent(
@@ -760,8 +815,18 @@ class MessageProcessor:
 
         if field == FIELD_CONFIRM:
             if parsers.is_negative(reply):
+                # Só "não, foi X" corrige ("não, foi recebido", "não, foi 45").
+                # "Não, já lancei ontem" é um "não" que cita uma data: cancela.
+                tail = parsers.negated_correction(reply)
+                if tail and self._apply_corrections(pending, tail, context):
+                    return MergeResult(pending, CORRECTED, self._corrected_question(pending))
                 return MergeResult(pending, CANCELLED)
-            if parsers.is_affirmative(reply) or self._apply_corrections(pending, reply, context):
+            previous_type = pending.transaction_type
+            corrected = self._apply_corrections(pending, reply, context)
+            if corrected and previous_type is not None and pending.transaction_type != previous_type:
+                # O sentido mudou ("sim, mas é receita"): mostra antes de gravar.
+                return MergeResult(pending, CORRECTED, self._corrected_question(pending))
+            if parsers.is_affirmative(reply) or corrected:
                 return self._merged(pending)
             return MergeResult(
                 pending, UNPARSED, "Não entendi. Confirma o lançamento? Responda sim ou não."
@@ -773,6 +838,23 @@ class MessageProcessor:
         if parsers.is_negative(reply):
             return MergeResult(pending, CANCELLED)
         return MergeResult(pending, UNPARSED, retry)
+
+    @staticmethod
+    def _corrected_question(pending: FinancialIntent) -> str:
+        kind = {
+            TransactionTypeEnum.income: "receita",
+            TransactionTypeEnum.expense: "despesa",
+        }.get(pending.transaction_type, "lançamento")
+        what = f"{kind} de {format_brl(pending.amount)}" if pending.amount else kind
+        if pending.transaction_date:
+            try:
+                day = date.fromisoformat(pending.transaction_date).strftime("%d/%m/%Y")
+                what += f" em {day}"
+            except ValueError:
+                pass
+        if pending.description:
+            what += f" ({pending.description})"
+        return f"Corrigi: {what}. Confirma o lançamento? (sim/não)"
 
     @staticmethod
     def _merged(pending: FinancialIntent) -> MergeResult:
@@ -797,7 +879,8 @@ class MessageProcessor:
             return amount is not None, "Não entendi o valor. Qual foi o valor? (ex.: 47,50)"
 
         if field == FIELD_TYPE:
-            tx_type = parsers.parse_type(reply)
+            # "Saiu", "entrou", "foi recebido" também respondem esta pergunta.
+            tx_type = parsers.parse_type(reply) or parsers.parse_direction(reply)
             if tx_type is not None:
                 pending.transaction_type = tx_type
             return tx_type is not None, "É uma receita ou uma despesa?"
@@ -920,8 +1003,17 @@ class MessageProcessor:
         return False, "Não encontrei essa conta ou cartão. Responda com um dos nomes da lista."
 
     def _apply_corrections(self, pending: FinancialIntent, reply: str, context: dict) -> bool:
-        """Correções explícitas numa resposta de confirmação ("sim, mas foi 45")."""
+        """Correções explícitas numa resposta de confirmação ("sim, mas foi 45").
+
+        Inclui o sentido ("não, foi recebido", "é despesa"): a categoria lida
+        era do outro grupo, então sai, e o agente pergunta de novo.
+        """
         changed = False
+        tx_type = parsers.parse_direction(reply)
+        if tx_type is not None and tx_type != pending.transaction_type:
+            pending.transaction_type = tx_type
+            pending.category_name = None
+            changed = True
         amount = parsers.parse_amount(reply)
         if amount is not None:
             pending.amount, changed = amount, True

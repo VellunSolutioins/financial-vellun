@@ -23,7 +23,12 @@ function createPrismaMock() {
     account: { findMany: jest.fn(), findUnique: jest.fn() },
     category: { findMany: jest.fn(), findUnique: jest.fn() },
     transaction: { create: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
-    aiExtractedTransaction: { update: jest.fn(), create: jest.fn(), findUnique: jest.fn() },
+    aiExtractedTransaction: {
+      update: jest.fn(),
+      create: jest.fn(),
+      findUnique: jest.fn(),
+      findFirst: jest.fn(),
+    },
     installmentPurchase: { create: jest.fn() },
     transactionSettlement: { create: jest.fn().mockResolvedValue({}) },
   };
@@ -144,6 +149,53 @@ describe('InternalService', () => {
       prisma.user.findUnique.mockResolvedValue(null);
 
       await expect(service.getIdentity('u1')).rejects.toThrow('Usuário não encontrado');
+    });
+  });
+
+  describe('findLaunchedReceipt (comprovante repetido)', () => {
+    it('devolve o lançamento da extração confirmada mais recente', async () => {
+      prisma.aiExtractedTransaction.findFirst.mockResolvedValue({
+        createdAt: new Date('2026-11-12T15:00:00Z'),
+        transaction: {
+          id: 't1',
+          amount: new Prisma.Decimal('47.50'),
+          description: 'Mercado',
+          transactionDate: new Date('2026-11-12T12:00:00Z'),
+        },
+      });
+
+      await expect(service.findLaunchedReceipt('u1', 'id:E123')).resolves.toEqual({
+        launchedAt: '2026-11-12T15:00:00.000Z',
+        transactionId: 't1',
+        amount: 47.5,
+        description: 'Mercado',
+        transactionDate: '2026-11-12',
+      });
+      expect(prisma.aiExtractedTransaction.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            userId: 'u1',
+            receiptRef: 'id:E123',
+            status: 'confirmed',
+            transactionId: { not: null },
+          },
+        }),
+      );
+    });
+
+    it('sem lançamento (nunca confirmado ou excluído) responde 404', async () => {
+      prisma.aiExtractedTransaction.findFirst.mockResolvedValue(null);
+
+      await expect(service.findLaunchedReceipt('u1', 'id:E123')).rejects.toThrow(
+        'Comprovante não lançado',
+      );
+    });
+
+    it('sem assinatura, recusa antes de consultar', async () => {
+      access.canUseProduct.mockResolvedValue({ allowed: false });
+
+      await expect(service.findLaunchedReceipt('u1', 'id:E123')).rejects.toThrow();
+      expect(prisma.aiExtractedTransaction.findFirst).not.toHaveBeenCalled();
     });
   });
 
@@ -836,6 +888,17 @@ describe('InternalService', () => {
       expect(result).toEqual({ id: 'ext1' });
       expect(prisma.aiExtractedTransaction.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ idempotencyKey: 'job-1', sourceMessageId: 'ai-msg-1' }),
+      });
+    });
+
+    it('grava o comprovante de origem', async () => {
+      prisma.aiExtractedTransaction.findUnique.mockResolvedValue(null);
+      prisma.aiExtractedTransaction.create.mockResolvedValue({ id: 'ext1' });
+
+      await service.recordEvent({ ...dto, receiptRef: 'id:E123' });
+
+      expect(prisma.aiExtractedTransaction.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ receiptRef: 'id:E123' }),
       });
     });
 

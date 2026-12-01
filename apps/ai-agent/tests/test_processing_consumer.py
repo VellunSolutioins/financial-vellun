@@ -33,6 +33,7 @@ class Recorder:
         self.created: dict[str, dict] = {}
         self.extractions: dict[str, str] = {}
         self.extraction_payloads: list[dict] = []
+        self.extraction_refs: list[tuple[str | None, str | None]] = []
         self.extraction_duplicates = 0
         self.llm_calls = 0
         self.linked: list[str | None] = []
@@ -97,6 +98,7 @@ def env(monkeypatch):
         async def log_extraction(self, **kwargs):
             rec.calls.append("log_extraction")
             rec.extraction_payloads.append(kwargs.get("extracted_payload"))
+            rec.extraction_refs.append((kwargs.get("status"), kwargs.get("receipt_ref")))
             key = kwargs.get("idempotency_key")
             if key and key in rec.extractions:
                 rec.extraction_duplicates += 1
@@ -501,6 +503,133 @@ async def test_segunda_foto_avisa_que_a_primeira_ficou_de_lado(broker, consumer,
     assert env.sent[0] == "Confirma Mercado?"
     assert env.sent[1].startswith("Deixei de lado o lançamento anterior de R$ 150,00 (Mercado)")
     assert env.sent[1].endswith("Confirma Farmácia?")
+    assert "create" not in env.calls
+
+
+def _pix_receipt_job(
+    source: str = "ai-1", tx_type: TransactionTypeEnum = TransactionTypeEnum.expense
+) -> ProcessingJobV1:
+    intent = FinancialIntent(
+        intent=IntentType.create_transaction,
+        transaction_type=tx_type,
+        amount=150.0,
+        description="Joao Teste",
+        category_name="Mercado",
+        transaction_date="2026-11-28",
+        confidence=0.9,
+    )
+    return make_job(
+        "comprovante (imagem)",
+        source_message_ids=[source],
+        pre_extracted_intent=intent.model_dump(mode="json"),
+        force_confirm=True,
+        confirm_question="Li um Pix para *Joao Teste*: despesa de R$ 150,00. Confirma?",
+        receipt_ref="id:E123456789",
+    )
+
+
+async def test_nao_foi_recebido_corrige_o_sentido_e_pergunta_de_novo(broker, consumer, env):
+    """Plano 021, Fase 3: antes, "não, foi recebido" cancelava o lançamento."""
+    await publish_job(broker, _pix_receipt_job())
+    await broker.drain()
+    await publish_job(broker, make_job("não, foi recebido", source_message_ids=["ai-2"]))
+    await broker.drain()
+
+    assert env.sent[1] == (
+        "Corrigi: receita de R$ 150,00 em 28/11/2026 (Joao Teste). "
+        "Confirma o lançamento? (sim/não)"
+    )
+    assert "create" not in env.calls
+
+    await publish_job(broker, make_job("sim", source_message_ids=["ai-3"]))
+    await broker.drain()
+
+    assert "create" in env.calls
+    # A referência do comprovante chega à extração confirmada, que a API usa
+    # para avisar quando ele vier de novo.
+    assert ("confirmed", "id:E123456789") in env.extraction_refs
+
+
+async def _reply(broker, text: str, source: str) -> None:
+    await publish_job(broker, make_job(text, source_message_ids=[source]))
+    await broker.drain()
+
+
+@pytest.mark.parametrize("reply", ["não, já lancei ontem", "não, é o mesmo pagamento"])
+async def test_nao_que_so_cita_algo_cancela(broker, consumer, env, reply):
+    """Revisão: um "não" com data ou palavra solta virava correção."""
+    await publish_job(broker, _pix_receipt_job())
+    await broker.drain()
+    await _reply(broker, reply, "ai-2")
+
+    assert env.sent[1] == "Ok, cancelei. Nada foi registrado."
+    assert "create" not in env.calls
+
+
+async def test_sim_com_palavra_ambigua_nao_inverte_o_sentido(broker, consumer, env):
+    """Revisão: "sim, é o pagamento do João" num Pix recebido gravava despesa."""
+    await publish_job(broker, _pix_receipt_job(tx_type=TransactionTypeEnum.income))
+    await broker.drain()
+    await _reply(broker, "sim, é o pagamento do João", "ai-2")
+
+    assert "create" in env.calls
+    assert env.extraction_payloads[-1]["transaction_type"] == "income"
+
+
+async def test_sim_que_muda_o_sentido_mostra_antes_de_gravar(broker, consumer, env):
+    await publish_job(broker, _pix_receipt_job())
+    await broker.drain()
+    await _reply(broker, "sim, mas é receita", "ai-2")
+
+    assert env.sent[1].startswith("Corrigi: receita de R$ 150,00")
+    assert "create" not in env.calls
+
+
+async def test_lancamento_novo_no_meio_da_pergunta_nao_herda_o_comprovante(
+    broker, consumer, env
+):
+    """Revisão: o comprovante de origem ia parar no lançamento que o substituiu."""
+    from src.services.confirmation_rules import FIELD_CATEGORY, Question
+
+    asked: list[bool] = []
+
+    async def asks_category_once(intent, user_id):
+        if asked:
+            return None
+        asked.append(True)
+        return Question(FIELD_CATEGORY, "Em qual categoria?")
+
+    env.creator.pending_question = asks_category_once  # type: ignore[attr-defined]
+
+    await publish_job(broker, _pix_receipt_job())
+    await broker.drain()
+    await _reply(broker, "sim", "ai-2")  # pergunta a categoria, ainda com o comprovante
+    assert env.sent[1] == "Em qual categoria?"
+
+    await _reply(broker, "gastei 47,50 no mercado", "ai-3")  # outro lançamento
+
+    assert "create" in env.calls
+    assert env.extraction_refs[-1] == ("confirmed", None)
+
+
+async def test_retry_do_mesmo_comprovante_nao_avisa_que_deixou_de_lado(broker, consumer, env):
+    """Revisão: o retry do job descartava a própria pergunta com aviso."""
+    await publish_job(broker, _pix_receipt_job("ai-1"))
+    await broker.drain()
+    await publish_job(broker, _pix_receipt_job("ai-9"))  # mesmo comprovante
+    await broker.drain()
+
+    assert not env.sent[1].startswith("Deixei de lado")
+    assert env.sent[1] == env.sent[0]
+
+
+async def test_nao_sozinho_continua_cancelando(broker, consumer, env):
+    await publish_job(broker, _pix_receipt_job())
+    await broker.drain()
+    await publish_job(broker, make_job("não", source_message_ids=["ai-2"]))
+    await broker.drain()
+
+    assert env.sent[1] == "Ok, cancelei. Nada foi registrado."
     assert "create" not in env.calls
 
 

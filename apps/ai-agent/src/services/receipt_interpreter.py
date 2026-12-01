@@ -8,10 +8,11 @@ leitura vira um ``FinancialIntent``:
 3. pagamento de fatura → ``pay_invoice``;
 4. pagador e recebedor são o usuário (ou a mesma pessoa), depósito ou saque →
    transferência própria, que não é receita nem despesa;
-5. legenda com tipo explícito ("recebi", "paguei") → vale a legenda;
-6. recebedor é o usuário → receita; pagador é o usuário → despesa (boleto e
+5. recebedor é o usuário → receita; pagador é o usuário → despesa (boleto e
    conta de consumo viram ``settle_bill``, que dá baixa no que estiver em
    aberto ou cai num lançamento novo);
+6. sem essa prova, legenda com o sentido explícito ("recebi", "paguei") →
+   vale a legenda;
 7. o usuário comprovadamente não está em nenhum dos lados → perguntar;
 8. sem identidade conclusiva, vale o que o comprovante diz ("enviado",
    "recebido") e, por fim, o tipo de operação (cupom e maquininha são compra);
@@ -26,7 +27,9 @@ o modelo, para o job publicado nem para o log.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
+from datetime import date as _date
 
 from ..schemas.financial_intent import (
     FinancialIntent,
@@ -41,8 +44,9 @@ from ..schemas.receipt_reading import (
     ReceiptReading,
     ReceiptStatus,
 )
+from .confirmation_rules import format_brl
 from .intent_classifier import MOVEMENT_KEYWORDS
-from .reply_parsers import parse_type, tokens
+from .reply_parsers import parse_direction, tokens
 
 # Resultados (também usados pelo placar de scripts/eval_receipts.py).
 EXPENSE = "expense"
@@ -54,6 +58,9 @@ ASK_DIRECTION = "ask_direction"
 NOT_RECEIPT = "not_receipt"
 
 OWN_TRANSFER_PREFIX = "Li o comprovante: é dinheiro entre contas suas.\n"
+#: Movimentação dita na legenda (empréstimo, aporte, resgate...): o comprovante
+#: não prova que foi entre contas do usuário, então o texto não afirma isso.
+MOVEMENT_CAPTION_PREFIX = "Li o comprovante.\n"
 
 _BILLS = (ReceiptOperation.boleto, ReceiptOperation.utility_bill)
 _PURCHASES = (ReceiptOperation.card_purchase, ReceiptOperation.store_receipt)
@@ -195,9 +202,16 @@ def _same_party(payer: ReceiptParty | None, payee: ReceiptParty | None) -> bool:
 # ── Decisão ─────────────────────────────────────────────────────────────────
 
 
+#: Como no texto (intent_classifier): juros, tarifa e rendimento de um
+#: empréstimo ou investimento são receita ou despesa, não movimentação.
+_NOT_MOVEMENT = ("juros", "tarifa", "rendimento", "rendeu")
+
+
 def _mentions_movement(caption: str) -> bool:
     text = caption.lower()
-    return any(keyword in text for keyword in MOVEMENT_KEYWORDS)
+    return any(keyword in text for keyword in MOVEMENT_KEYWORDS) and not any(
+        word in text for word in _NOT_MOVEMENT
+    )
 
 
 def _decide(
@@ -218,16 +232,20 @@ def _decide(
     if reading.operation in _OWN_MOVEMENTS:
         return OWN_TRANSFER
 
-    caption_type = parse_type(caption) if caption else None
+    # O documento ou o nome do usuário num dos lados é prova: vale mais que a
+    # legenda, que pode descrever o lançamento ("pagamento do cliente Ana").
+    if payee_user:
+        return INCOME
+    if payer_user:
+        return spent()
+
+    # Sem prova, vale a legenda, se disser o sentido com todas as letras.
+    caption_type = parse_direction(caption) if caption else None
     if caption_type == TransactionTypeEnum.income:
         return INCOME
     if caption_type == TransactionTypeEnum.expense:
         return spent()
 
-    if payee_user:
-        return INCOME
-    if payer_user:
-        return spent()
     if payer_user is False and payee_user is False:
         # O usuário não aparece em nenhum dos lados: chutar seria pior que perguntar.
         return ASK_DIRECTION
@@ -307,7 +325,11 @@ def to_intent(
             transaction_date=date,
             confidence=confidence,
         )
-        result.response_prefix = OWN_TRANSFER_PREFIX
+        result.response_prefix = (
+            MOVEMENT_CAPTION_PREFIX
+            if caption and _mentions_movement(caption)
+            else OWN_TRANSFER_PREFIX
+        )
         return result
 
     if outcome == PAY_INVOICE:
@@ -347,3 +369,97 @@ def to_intent(
         intent.installments = reading.installments
     result.intent = intent
     return result
+
+
+# ── Referência do comprovante (Fase 3) ──────────────────────────────────────
+
+#: ID lido curto demais não identifica nada (ex.: "123").
+_MIN_TRANSACTION_ID = 8
+
+
+def receipt_ref(reading: ReceiptReading) -> str | None:
+    """Identifica o comprovante, para perceber quando ele chega de novo.
+
+    O ID da transação (E2E do Pix, autenticação, NSU) quando legível; senão,
+    uma impressão de valor, data e recebedor. Sem valor e data, ``None``.
+    """
+    if reading.transaction_id:
+        normalized = "".join(c for c in reading.transaction_id.upper() if c.isalnum())
+        if len(normalized) >= _MIN_TRANSACTION_ID:
+            return f"id:{normalized[:100]}"
+    if reading.amount is None or not (reading.date or reading.scheduled_date):
+        return None
+    payee = reading.payee
+    who = ""
+    if payee is not None:
+        who = _document_pattern(payee.document_masked or "") or " ".join(
+            _name_tokens(payee.name or "")
+        )
+    who = who or " ".join(_name_tokens(reading.merchant or ""))
+    basis = f"{reading.amount:.2f}|{reading.date or reading.scheduled_date}|{who}"
+    return "h:" + hashlib.sha256(basis.encode("utf-8")).hexdigest()[:32]
+
+
+# ── Texto da confirmação (Fase 3) ───────────────────────────────────────────
+
+_OPERATION_TEXT = {
+    ReceiptOperation.pix: "um Pix",
+    ReceiptOperation.ted_doc: "uma transferência",
+    ReceiptOperation.internal_transfer: "uma transferência",
+    ReceiptOperation.boleto: "um pagamento de boleto",
+    ReceiptOperation.utility_bill: "um pagamento de conta",
+    ReceiptOperation.card_purchase: "uma compra no cartão",
+    ReceiptOperation.store_receipt: "uma compra",
+}
+
+
+def _br_date(iso: str | None) -> str | None:
+    try:
+        return _date.fromisoformat((iso or "")[:10]).strftime("%d/%m/%Y")
+    except ValueError:
+        return None
+
+
+def confirmation_text(reading: ReceiptReading, result: Interpretation) -> str | None:
+    """O que foi lido, com quem e em que sentido, antes do "Confirma?".
+
+    Só para lançamento novo (despesa, receita ou sentido a perguntar). Baixa e
+    fatura têm a pergunta do ``action_processor``; transferência própria não
+    pergunta nada.
+    """
+    intent = result.intent
+    if intent is None or intent.amount is None:
+        return None
+    if intent.intent != IntentType.create_transaction and result.outcome != SETTLE_BILL:
+        return None
+
+    what = _OPERATION_TEXT.get(reading.operation, "um comprovante")
+    amount = format_brl(intent.amount)
+    when = _br_date(intent.transaction_date)
+    scheduled = reading.status == ReceiptStatus.scheduled
+
+    if result.outcome == ASK_DIRECTION:
+        names = [
+            _display_name(p.name)
+            for p in (reading.payer, reading.payee)
+            if p is not None and p.name
+        ]
+        between = f" entre *{names[0]}* e *{names[1]}*" if len(names) == 2 else ""
+        on = f" em {when}" if when else ""
+        return (
+            f"Li {what} de {amount}{on}{between}, mas não sei se o dinheiro saiu ou "
+            "entrou na sua conta. Foi uma *despesa* ou uma *receita*?"
+        )
+
+    income = intent.transaction_type == TransactionTypeEnum.income
+    preposition = "de" if income else ("em" if reading.operation in _PURCHASES else "para")
+    who = f" {preposition} *{intent.description}*" if intent.description else ""
+    kind = "receita" if income else "despesa"
+    details = f"{kind} de {amount}"
+    if scheduled and when:
+        details += f", agendamento para {when}, que fica em aberto até lá"
+    elif when:
+        details += f" em {when}"
+    if intent.category_name:
+        details += f", categoria {intent.category_name}"
+    return f"Li {what}{who}: {details}. Confirma o lançamento? (sim/não)"

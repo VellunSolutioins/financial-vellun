@@ -147,3 +147,16 @@ def test_mascara_nao_revela_numero_curto():
 def test_hash_do_telefone_e_estavel_e_curto():
     assert hash_phone("(41) 99999-9999") == hash_phone("+5541999999999")
     assert len(hash_phone("+5541999999999")) == 12
+
+
+def test_job_de_comprovante_leva_a_referencia_em_camel_case():
+    job = ProcessingJobV1(
+        job_id="j1",
+        phone="+55",
+        combined_message="",
+        pre_extracted_intent={"amount": 10},
+        receipt_ref="id:E123456789",
+    )
+    body = json.loads(job.model_dump_json(by_alias=True))
+    assert body["receiptRef"] == "id:E123456789"
+    assert ProcessingJobV1.model_validate(body).receipt_ref == "id:E123456789"

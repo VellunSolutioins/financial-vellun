@@ -103,6 +103,14 @@ def parse_amount(text: str) -> float | None:
 _INCOME_WORDS = {"receita", "entrada", "recebi", "recebimento", "ganho", "ganhei", "venda"}
 _EXPENSE_WORDS = {"despesa", "gasto", "gastei", "saida", "paguei", "pagamento", "compra", "comprei"}
 
+# Sentido dito sem ambiguidade, para **corrigir** um lançamento já lido
+# (plano 021, Fase 3). "Pagamento", "compra" e "venda" ficam de fora: em "sim,
+# é o pagamento do João" eles descrevem o lançamento, não mudam o sentido.
+_INCOME_DIRECTION = {
+    "receita", "recebi", "recebido", "recebida", "recebimento", "entrou", "entrada",
+}
+_EXPENSE_DIRECTION = {"despesa", "gasto", "gastei", "saiu", "saida", "enviei", "enviado", "paguei"}
+
 
 def parse_type(text: str) -> TransactionTypeEnum | None:
     words = set(tokens(text))
@@ -111,6 +119,28 @@ def parse_type(text: str) -> TransactionTypeEnum | None:
     if words & _EXPENSE_WORDS:
         return TransactionTypeEnum.expense
     return None
+
+
+def parse_direction(text: str) -> TransactionTypeEnum | None:
+    """Receita ou despesa dita com todas as letras ("foi recebido", "saiu")."""
+    words = set(tokens(text))
+    income, expense = bool(words & _INCOME_DIRECTION), bool(words & _EXPENSE_DIRECTION)
+    if income == expense:
+        return None  # nenhuma ou as duas: não dá para afirmar
+    return TransactionTypeEnum.income if income else TransactionTypeEnum.expense
+
+
+#: "Não, foi X" / "não, é X" / "não, era X": a negação traz o valor certo.
+_NEGATED_CORRECTION_RE = re.compile(r"^n(?:ao)?\b[\s,.;:!-]*(?:foi|e|era|eh|na verdade)\b(.*)$")
+
+
+def negated_correction(text: str) -> str | None:
+    """O que vem depois de "não, foi…", ou ``None`` se a resposta não tem esse formato.
+
+    "Não, já lancei ontem" **não** é correção: é um "não" que cita uma data.
+    """
+    match = _NEGATED_CORRECTION_RE.match(normalize(text))
+    return match.group(1).strip() if match else None
 
 
 # ── Data ─────────────────────────────────────────────────────────────────────

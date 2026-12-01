@@ -58,8 +58,12 @@ class AuditService:
         transaction_id: str | None = None,
         source_message_id: str | None = None,
         idempotency_key: str | None = None,
+        receipt_ref: str | None = None,
     ) -> str | None:
         """Registra uma extração de IA. Retorna o id do registro.
+
+        ``receipt_ref`` identifica o comprovante de origem, para a API dizer
+        depois se ele já virou lançamento (plano 021, Fase 3).
 
         Com ``idempotency_key`` (o ``jobId``), o reprocessamento de um job
         devolve **a mesma** extração em vez de criar uma segunda — que ficaria
@@ -78,6 +82,8 @@ class AuditService:
         }
         if idempotency_key:
             payload["idempotencyKey"] = idempotency_key
+        if receipt_ref:
+            payload["receiptRef"] = receipt_ref
 
         result = await self._post(payload)
         if result and result.get("duplicate"):
