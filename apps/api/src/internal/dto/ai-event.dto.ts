@@ -81,4 +81,14 @@ export class AiEventDto {
   @IsString()
   @MaxLength(255)
   idempotencyKey?: string;
+
+  /**
+   * Comprovante de origem (plano 021): ID da transação lido na imagem, ou uma
+   * impressão de valor, data e recebedor. Permite avisar quando o mesmo
+   * comprovante chega de novo.
+   */
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  receiptRef?: string;
 }

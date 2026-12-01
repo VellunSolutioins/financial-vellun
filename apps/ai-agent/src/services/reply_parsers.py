@@ -100,8 +100,16 @@ def parse_amount(text: str) -> float | None:
 
 
 # ── Tipo ─────────────────────────────────────────────────────────────────────
-_INCOME_WORDS = {"receita", "entrada", "recebi", "recebimento", "ganho", "ganhei", "venda"}
-_EXPENSE_WORDS = {"despesa", "gasto", "gastei", "saida", "paguei", "pagamento", "compra", "comprei"}
+# "Recebido", "entrou", "saiu", "enviei": como se responde à pergunta do sentido
+# de um comprovante ("não, foi recebido"; plano 021, Fase 3).
+_INCOME_WORDS = {
+    "receita", "entrada", "recebi", "recebimento", "ganho", "ganhei", "venda",
+    "recebido", "recebida", "entrou",
+}
+_EXPENSE_WORDS = {
+    "despesa", "gasto", "gastei", "saida", "paguei", "pagamento", "compra", "comprei",
+    "saiu", "enviei", "enviado",
+}
 
 
 def parse_type(text: str) -> TransactionTypeEnum | None:

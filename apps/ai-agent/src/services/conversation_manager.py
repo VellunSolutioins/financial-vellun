@@ -72,6 +72,7 @@ class ConversationManager:
         reference_date: str | None = None,
         attempts: int = 0,
         confirmed_amount: float | None = None,
+        receipt_ref: str | None = None,
     ) -> None:
         """Guarda a pergunta pendente junto do vínculo de quem a recebeu.
 
@@ -94,6 +95,7 @@ class ConversationManager:
                 reference_date=reference_date,
                 attempts=attempts,
                 confirmed_amount=confirmed_amount,
+                receipt_ref=receipt_ref,
             ),
         )
 

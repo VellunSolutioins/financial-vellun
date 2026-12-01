@@ -20,6 +20,7 @@ from ..schemas.financial_intent import (
     FinancialIntent,
     IntentType,
     RecurrenceTypeEnum,
+    TransactionTypeEnum,
 )
 from . import reply_parsers as parsers
 from .action_processor import action_processor
@@ -209,6 +210,9 @@ NEW_MESSAGE = "new_message"
 #: A resposta à pergunta do valor já é um lançamento inteiro ("compra de 50 no
 #: mercado"): ela vale como lançamento, completada pelo que o pendente sabia.
 FULL_REPLY = "full_reply"
+#: "Não, foi recebido" a um "Confirma?": a resposta corrige o lançamento. Ele
+#: é ajustado e perguntado de novo, em vez de cancelado (plano 021, Fase 3).
+CORRECTED = "corrected"
 
 
 @dataclass
@@ -272,6 +276,7 @@ class MessageProcessor:
                 force_confirm=job.force_confirm,
                 confirm_question=job.confirm_question,
                 receipt_reading=job.receipt_reading,
+                receipt_ref=job.receipt_ref,
                 received_at=job.first_received_at,
             )
         finally:
@@ -309,6 +314,7 @@ class MessageProcessor:
         force_confirm: bool = False,
         confirm_question: str | None = None,
         receipt_reading: dict | None = None,
+        receipt_ref: str | None = None,
         received_at: datetime | None = None,
     ) -> str:
         """Núcleo do processamento; devolve a resposta enviada ao usuário.
@@ -446,6 +452,12 @@ class MessageProcessor:
                 if result.outcome == UNPARSED:
                     return await self._ask_again(phone, state, result, response_prefix)
 
+                if result.outcome == CORRECTED:
+                    return await self._confirm_again(phone, state, result, response_prefix)
+
+                # A resposta completa o pendente: o comprovante de origem segue junto.
+                receipt_ref = state.receipt_ref
+
                 if result.outcome == FULL_REPLY:
                     metrics.incr("pending_amount_answered_with_full_message")
                     await conversation_manager.clear(phone)
@@ -499,6 +511,7 @@ class MessageProcessor:
             contact=contact,
             original_message=original_message,
             receipt_reading=receipt_reading,
+            receipt_ref=receipt_ref,
             reference_date=reference,
             confirmed_amount=confirmed_amount,
             check_open_items=check_open_items,
@@ -527,6 +540,29 @@ class MessageProcessor:
             reference_date=state.reference_date,
             attempts=attempts,
             confirmed_amount=state.confirmed_amount,
+            receipt_ref=state.receipt_ref,
+        )
+        return await self._respond(phone, response_prefix + (result.retry_question or ""))
+
+    async def _confirm_again(
+        self, phone: str, state: ConversationState, result: MergeResult, response_prefix: str
+    ) -> str:
+        """A resposta corrigiu o lançamento ("não, foi recebido"): mostra e pergunta de novo."""
+        metrics.incr("confirmation_corrected")
+        if state.receipt_ref:
+            metrics.incr("receipt_corrected_on_confirm")
+        await conversation_manager.set_pending(
+            phone,
+            result.intent,
+            {
+                "userId": state.user_id,
+                "contactId": state.contact_id,
+                "linkVersion": state.link_version,
+            },
+            awaiting_field=FIELD_CONFIRM,
+            original_message=state.original_message,
+            reference_date=state.reference_date,
+            receipt_ref=state.receipt_ref,
         )
         return await self._respond(phone, response_prefix + (result.retry_question or ""))
 
@@ -557,6 +593,7 @@ class MessageProcessor:
         confirmed_amount: float | None = None,
         check_open_items: bool = True,
         receipt_reading: dict | None = None,
+        receipt_ref: str | None = None,
     ) -> str:
         """Trata um ``FinancialIntent`` já extraído (texto, áudio ou imagem).
 
@@ -641,6 +678,7 @@ class MessageProcessor:
                 original_message=original,
                 reference_date=reference.isoformat(),
                 confirmed_amount=confirmed_amount,
+                receipt_ref=receipt_ref,
             )
             await audit_service.log_extraction(
                 user_id=user_id,
@@ -650,6 +688,7 @@ class MessageProcessor:
                 status="pending",
                 source_message_id=last_inbound_id,
                 idempotency_key=idempotency_key,
+                receipt_ref=receipt_ref,
             )
             return await self._respond(phone, response_prefix + question.text)
 
@@ -672,6 +711,7 @@ class MessageProcessor:
             status="confirmed",
             source_message_id=last_inbound_id,
             idempotency_key=idempotency_key,
+            receipt_ref=receipt_ref,
         )
 
         result = await transaction_creator.create_from_intent(
@@ -759,9 +799,14 @@ class MessageProcessor:
                 return MergeResult(self._merged(pending).intent, FULL_REPLY)
 
         if field == FIELD_CONFIRM:
-            if parsers.is_negative(reply):
+            negative = parsers.is_negative(reply)
+            corrected = self._apply_corrections(pending, reply, context)
+            if negative and corrected:
+                # "Não, foi recebido", "não, foi 45": corrige e mostra de novo.
+                return MergeResult(pending, CORRECTED, self._corrected_question(pending))
+            if negative:
                 return MergeResult(pending, CANCELLED)
-            if parsers.is_affirmative(reply) or self._apply_corrections(pending, reply, context):
+            if parsers.is_affirmative(reply) or corrected:
                 return self._merged(pending)
             return MergeResult(
                 pending, UNPARSED, "Não entendi. Confirma o lançamento? Responda sim ou não."
@@ -773,6 +818,23 @@ class MessageProcessor:
         if parsers.is_negative(reply):
             return MergeResult(pending, CANCELLED)
         return MergeResult(pending, UNPARSED, retry)
+
+    @staticmethod
+    def _corrected_question(pending: FinancialIntent) -> str:
+        kind = {
+            TransactionTypeEnum.income: "receita",
+            TransactionTypeEnum.expense: "despesa",
+        }.get(pending.transaction_type, "lançamento")
+        what = f"{kind} de {format_brl(pending.amount)}" if pending.amount else kind
+        if pending.transaction_date:
+            try:
+                day = date.fromisoformat(pending.transaction_date).strftime("%d/%m/%Y")
+                what += f" em {day}"
+            except ValueError:
+                pass
+        if pending.description:
+            what += f" ({pending.description})"
+        return f"Corrigi: {what}. Confirma o lançamento? (sim/não)"
 
     @staticmethod
     def _merged(pending: FinancialIntent) -> MergeResult:
@@ -920,8 +982,17 @@ class MessageProcessor:
         return False, "Não encontrei essa conta ou cartão. Responda com um dos nomes da lista."
 
     def _apply_corrections(self, pending: FinancialIntent, reply: str, context: dict) -> bool:
-        """Correções explícitas numa resposta de confirmação ("sim, mas foi 45")."""
+        """Correções explícitas numa resposta de confirmação ("sim, mas foi 45").
+
+        Inclui o sentido ("não, foi recebido", "é despesa"): a categoria lida
+        era do outro grupo, então sai, e o agente pergunta de novo.
+        """
         changed = False
+        tx_type = parsers.parse_type(reply)
+        if tx_type is not None and tx_type != pending.transaction_type:
+            pending.transaction_type = tx_type
+            pending.category_name = None
+            changed = True
         amount = parsers.parse_amount(reply)
         if amount is not None:
             pending.amount, changed = amount, True

@@ -49,7 +49,7 @@ Não haverá treino nem fine-tuning de modelo. O "ensino" é feito com vocabulá
 2. **Foto com outra confirmação aberta.** ✅ **Adotada a recomendação (a) na Fase 0 (2026-12-01):** avisar que a pendência anterior foi deixada de lado, igual ao texto. Alternativa: (b) uma fila de comprovantes que confirma um de cada vez. Ela resolve o caso "mandei 3 fotos", mas exige estado novo, então fica fora deste plano.
 3. **Agendamento** ("Pix agendado", "pagamento agendado para 05/12"). ✅ **Decidido (2026-11-30):** lançar com a **data agendada**. A API já deixa em aberto o lançamento único em conta com data futura ([transaction_creator.py](../../apps/ai-agent/src/services/transaction_creator.py), `_is_future`), como faz com "boleto de 300 vence sexta". Assim ele aparece em "a pagar" e recebe baixa quando o dinheiro sair. Na coleção, um agendamento é rotulado pelo sentido (`expense` ou `income`), com `date` = data agendada.
 4. **Sentido que não dá para saber** (o usuário não aparece em nenhum dos lados e o comprovante não diz "enviado" nem "recebido"). ✅ **Adotada a recomendação na Fase 2 (2026-12-01):** o agente pergunta em vez de supor despesa. Na Fase 2 a pergunta ainda vem depois do "sim" ("É uma receita ou uma despesa?"); a Fase 3 deixa ela clara logo na primeira mensagem.
-5. **Comprovante repetido.** Recomendado: avisar e perguntar ("Esse comprovante já foi lançado em 12/11. Lançar de novo?"). Alternativa: recusar direto.
+5. **Comprovante repetido.** ✅ **Adotada a recomendação na Fase 3 (2026-12-01):** avisar e perguntar. O aviso entra antes da própria confirmação ("⚠️ Esse comprovante já foi lançado em 12/11/2026 (Mercado, R$ 47,50). Se for outro pagamento igual, responda sim; se não, não."), sem uma pergunta a mais.
 6. **Onde guardar a coleção de avaliação.** Recomendado: fora do git (pasta ignorada `apps/ai-agent/.eval/`, com cópia num drive privado). Os comprovantes têm nome, documento e valores de terceiros.
 
 ---
@@ -250,6 +250,16 @@ Custo por imagem igual nos dois (~16 mil tokens de entrada, US$ 0,0025). Cinco i
 ---
 
 ## Fase 3 — Confirmação clara e comprovante repetido
+
+✅ **Implementada (2026-12-01).** Diferenças em relação ao que estava planejado:
+
+- **A correção vale também para o texto.** Qualquer "Confirma?" passa a aceitar o sentido na resposta ("é receita", "foi recebido", "saiu", "entrou"). Um "não" acompanhado de correção ("não, foi recebido", "não, foi 45") ajusta o lançamento e pergunta de novo com o resumo corrigido ("Corrigi: receita de R$ 150,00 em 28/11/2026 (Joao Teste). Confirma o lançamento?"). Antes, cancelava. Um "não" sozinho continua cancelando. Mudar o sentido tira a categoria lida, que era do outro grupo.
+- **Sentido incerto:** a pergunta vem na primeira mensagem ("…mas não sei se o dinheiro saiu ou entrou na sua conta. Foi uma despesa ou uma receita?"). A resposta "despesa" ou "receita" vale como correção e confirmação.
+- **A referência viaja com a pendência.** O "sim" chega num job sem a leitura, então a referência fica no estado da conversa (`receiptRef`, opcional; estado antigo continua legível) e vai para a extração **confirmada**, que é a que a API consulta.
+- **Sem ID da transação legível**, a referência é uma impressão (SHA-256) de valor, data e recebedor.
+- **Limitação:** comprovante que vira baixa ou pagamento de fatura (pelo `action_processor`) não grava a referência, porque essas ações não registram extração. Mandar de novo o boleto de uma conta já baixada não avisa; como a conta já não está em aberto, o agente propõe um lançamento novo com a confirmação de sempre.
+- **Não feitos:** `receipt_party_matched_by_document` e `receipt_party_matched_by_name`. O resultado por foto (`receipt_outcome_*`) e as correções (`receipt_corrected_on_confirm`) já mostram onde a leitura erra.
+- **Prompt:** a leitura não usa mais "Outros" como categoria padrão, como o prompt de texto.
 
 ### A confirmação mostra a leitura
 

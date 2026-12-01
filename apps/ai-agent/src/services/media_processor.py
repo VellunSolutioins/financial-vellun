@@ -127,7 +127,7 @@ class MediaProcessor:
         context = await message_processor._build_context(user_id, contact, phone)
         identity = await identity_service.for_user(user_id)
         resolution = await media_resolver.interpret_image(
-            content, item.media_mime or mime, item.caption, context, identity
+            content, item.media_mime or mime, item.caption, context, identity, user_id
         )
         if resolution.fallback_message is not None or resolution.intent is None:
             return await message_processor._respond(
@@ -145,6 +145,7 @@ class MediaProcessor:
             confirm_question=resolution.confirm_question,
             contact=contact,
             receipt_reading=resolution.receipt,
+            receipt_ref=resolution.receipt_ref,
         )
 
     async def _log_inbound(

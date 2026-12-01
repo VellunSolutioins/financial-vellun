@@ -179,6 +179,7 @@ class InboundMessageConsumer:
             caption=message.caption,
             context=context,
             identity=identity,
+            user_id=user_id,
         )
 
         if resolution.fallback_message is not None:
@@ -233,6 +234,7 @@ class InboundMessageConsumer:
             force_confirm=True,
             confirm_question=resolution.confirm_question,
             receipt_reading=resolution.receipt,
+            receipt_ref=resolution.receipt_ref,
         )
         with log_context(job_id=job.job_id):
             await self._publisher.publish(

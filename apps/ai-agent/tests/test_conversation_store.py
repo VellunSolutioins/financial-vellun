@@ -152,6 +152,24 @@ def test_total_confirmado_sobrevive_e_estado_sem_ele_continua_valendo():
     assert ConversationState.from_json(antigo).confirmed_amount is None
 
 
+def test_comprovante_de_origem_sobrevive_e_estado_sem_ele_continua_valendo():
+    original = ConversationState(
+        pending_intent=pending_intent(),
+        awaiting_confirmation=True,
+        awaiting_field="confirm",
+        receipt_ref="id:E123456789",
+    )
+    assert ConversationState.from_json(original.to_json()).receipt_ref == "id:E123456789"
+
+    # Estado gravado antes da chave existir (plano 021, Fase 3).
+    antigo = (
+        '{"v": 3, "pendingIntent": {"intent": "create_transaction", "amount": 50}, '
+        '"awaitingConfirmation": true, "lastMessageAt": "2026-09-05T12:00:00+00:00", '
+        '"userId": "u1", "contactId": "c1", "linkVersion": 1, "awaitingField": "confirm"}'
+    )
+    assert ConversationState.from_json(antigo).receipt_ref is None
+
+
 def test_estado_v2_gravado_antes_do_deploy_continua_valendo():
     payload = (
         '{"v": 2, "pendingIntent": {"intent": "create_transaction", "amount": 50}, '

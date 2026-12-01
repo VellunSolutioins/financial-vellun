@@ -72,6 +72,12 @@ export class InternalController {
     return this.internalService.getIdentity(userId);
   }
 
+  /** O comprovante já virou lançamento? `404` se não (plano 021, Fase 3). */
+  @Get('users/:userId/receipts/:ref')
+  findLaunchedReceipt(@Param('userId') userId: string, @Param('ref') ref: string) {
+    return this.internalService.findLaunchedReceipt(userId, ref);
+  }
+
   @Post('transactions/from-ai')
   createTransaction(@Body() dto: CreateAiTransactionDto) {
     return this.internalService.createTransactionFromAi(dto);

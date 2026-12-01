@@ -33,6 +33,7 @@ class Recorder:
         self.created: dict[str, dict] = {}
         self.extractions: dict[str, str] = {}
         self.extraction_payloads: list[dict] = []
+        self.extraction_refs: list[tuple[str | None, str | None]] = []
         self.extraction_duplicates = 0
         self.llm_calls = 0
         self.linked: list[str | None] = []
@@ -97,6 +98,7 @@ def env(monkeypatch):
         async def log_extraction(self, **kwargs):
             rec.calls.append("log_extraction")
             rec.extraction_payloads.append(kwargs.get("extracted_payload"))
+            rec.extraction_refs.append((kwargs.get("status"), kwargs.get("receipt_ref")))
             key = kwargs.get("idempotency_key")
             if key and key in rec.extractions:
                 rec.extraction_duplicates += 1
@@ -501,6 +503,58 @@ async def test_segunda_foto_avisa_que_a_primeira_ficou_de_lado(broker, consumer,
     assert env.sent[0] == "Confirma Mercado?"
     assert env.sent[1].startswith("Deixei de lado o lançamento anterior de R$ 150,00 (Mercado)")
     assert env.sent[1].endswith("Confirma Farmácia?")
+    assert "create" not in env.calls
+
+
+def _pix_receipt_job(source: str = "ai-1") -> ProcessingJobV1:
+    intent = FinancialIntent(
+        intent=IntentType.create_transaction,
+        transaction_type=TransactionTypeEnum.expense,
+        amount=150.0,
+        description="Joao Teste",
+        category_name="Mercado",
+        transaction_date="2026-11-28",
+        confidence=0.9,
+    )
+    return make_job(
+        "comprovante (imagem)",
+        source_message_ids=[source],
+        pre_extracted_intent=intent.model_dump(mode="json"),
+        force_confirm=True,
+        confirm_question="Li um Pix para *Joao Teste*: despesa de R$ 150,00. Confirma?",
+        receipt_ref="id:E123456789",
+    )
+
+
+async def test_nao_foi_recebido_corrige_o_sentido_e_pergunta_de_novo(broker, consumer, env):
+    """Plano 021, Fase 3: antes, "não, foi recebido" cancelava o lançamento."""
+    await publish_job(broker, _pix_receipt_job())
+    await broker.drain()
+    await publish_job(broker, make_job("não, foi recebido", source_message_ids=["ai-2"]))
+    await broker.drain()
+
+    assert env.sent[1] == (
+        "Corrigi: receita de R$ 150,00 em 28/11/2026 (Joao Teste). "
+        "Confirma o lançamento? (sim/não)"
+    )
+    assert "create" not in env.calls
+
+    await publish_job(broker, make_job("sim", source_message_ids=["ai-3"]))
+    await broker.drain()
+
+    assert "create" in env.calls
+    # A referência do comprovante chega à extração confirmada, que a API usa
+    # para avisar quando ele vier de novo.
+    assert ("confirmed", "id:E123456789") in env.extraction_refs
+
+
+async def test_nao_sozinho_continua_cancelando(broker, consumer, env):
+    await publish_job(broker, _pix_receipt_job())
+    await broker.drain()
+    await publish_job(broker, make_job("não", source_message_ids=["ai-2"]))
+    await broker.drain()
+
+    assert env.sent[1] == "Ok, cancelei. Nada foi registrado."
     assert "create" not in env.calls
 
 

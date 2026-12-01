@@ -26,7 +26,9 @@ o modelo, para o job publicado nem para o log.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
+from datetime import date as _date
 
 from ..schemas.financial_intent import (
     FinancialIntent,
@@ -41,6 +43,7 @@ from ..schemas.receipt_reading import (
     ReceiptReading,
     ReceiptStatus,
 )
+from .confirmation_rules import format_brl
 from .intent_classifier import MOVEMENT_KEYWORDS
 from .reply_parsers import parse_type, tokens
 
@@ -347,3 +350,97 @@ def to_intent(
         intent.installments = reading.installments
     result.intent = intent
     return result
+
+
+# ── Referência do comprovante (Fase 3) ──────────────────────────────────────
+
+#: ID lido curto demais não identifica nada (ex.: "123").
+_MIN_TRANSACTION_ID = 8
+
+
+def receipt_ref(reading: ReceiptReading) -> str | None:
+    """Identifica o comprovante, para perceber quando ele chega de novo.
+
+    O ID da transação (E2E do Pix, autenticação, NSU) quando legível; senão,
+    uma impressão de valor, data e recebedor. Sem valor e data, ``None``.
+    """
+    if reading.transaction_id:
+        normalized = "".join(c for c in reading.transaction_id.upper() if c.isalnum())
+        if len(normalized) >= _MIN_TRANSACTION_ID:
+            return f"id:{normalized[:100]}"
+    if reading.amount is None or not (reading.date or reading.scheduled_date):
+        return None
+    payee = reading.payee
+    who = ""
+    if payee is not None:
+        who = _document_pattern(payee.document_masked or "") or " ".join(
+            _name_tokens(payee.name or "")
+        )
+    who = who or " ".join(_name_tokens(reading.merchant or ""))
+    basis = f"{reading.amount:.2f}|{reading.date or reading.scheduled_date}|{who}"
+    return "h:" + hashlib.sha256(basis.encode("utf-8")).hexdigest()[:32]
+
+
+# ── Texto da confirmação (Fase 3) ───────────────────────────────────────────
+
+_OPERATION_TEXT = {
+    ReceiptOperation.pix: "um Pix",
+    ReceiptOperation.ted_doc: "uma transferência",
+    ReceiptOperation.internal_transfer: "uma transferência",
+    ReceiptOperation.boleto: "um pagamento de boleto",
+    ReceiptOperation.utility_bill: "um pagamento de conta",
+    ReceiptOperation.card_purchase: "uma compra no cartão",
+    ReceiptOperation.store_receipt: "uma compra",
+}
+
+
+def _br_date(iso: str | None) -> str | None:
+    try:
+        return _date.fromisoformat((iso or "")[:10]).strftime("%d/%m/%Y")
+    except ValueError:
+        return None
+
+
+def confirmation_text(reading: ReceiptReading, result: Interpretation) -> str | None:
+    """O que foi lido, com quem e em que sentido, antes do "Confirma?".
+
+    Só para lançamento novo (despesa, receita ou sentido a perguntar). Baixa e
+    fatura têm a pergunta do ``action_processor``; transferência própria não
+    pergunta nada.
+    """
+    intent = result.intent
+    if intent is None or intent.amount is None:
+        return None
+    if intent.intent != IntentType.create_transaction and result.outcome != SETTLE_BILL:
+        return None
+
+    what = _OPERATION_TEXT.get(reading.operation, "um comprovante")
+    amount = format_brl(intent.amount)
+    when = _br_date(intent.transaction_date)
+    scheduled = reading.status == ReceiptStatus.scheduled
+
+    if result.outcome == ASK_DIRECTION:
+        names = [
+            _display_name(p.name)
+            for p in (reading.payer, reading.payee)
+            if p is not None and p.name
+        ]
+        between = f" entre *{names[0]}* e *{names[1]}*" if len(names) == 2 else ""
+        on = f" em {when}" if when else ""
+        return (
+            f"Li {what} de {amount}{on}{between}, mas não sei se o dinheiro saiu ou "
+            "entrou na sua conta. Foi uma *despesa* ou uma *receita*?"
+        )
+
+    income = intent.transaction_type == TransactionTypeEnum.income
+    preposition = "de" if income else ("em" if reading.operation in _PURCHASES else "para")
+    who = f" {preposition} *{intent.description}*" if intent.description else ""
+    kind = "receita" if income else "despesa"
+    details = f"{kind} de {amount}"
+    if scheduled and when:
+        details += f", agendamento para {when}, que fica em aberto até lá"
+    elif when:
+        details += f" em {when}"
+    if intent.category_name:
+        details += f", categoria {intent.category_name}"
+    return f"Li {what}{who}: {details}. Confirma o lançamento? (sim/não)"

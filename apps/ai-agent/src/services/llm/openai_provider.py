@@ -75,7 +75,8 @@ Deixe nulo o que não estiver legível e nunca complete dígitos escondidos.
 aparece.
 - `category_name`: a categoria mais provável entre as do usuário, com o nome \
 exato da lista (de despesa para pagamento e compra, de receita para \
-recebimento); nulo se nada encaixar com clareza.
+recebimento); nulo se nada encaixar com clareza. Não use "Outros" como padrão: \
+sem categoria clara, deixe nulo para o sistema perguntar.
 - `account_name`: a conta ou o cartão do usuário envolvido, com o nome exato de \
 "Contas e cartões disponíveis", quando a instituição ou o cartão do comprovante \
 permitirem identificar; senão nulo.

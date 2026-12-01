@@ -691,6 +691,10 @@ model AiExtractedTransaction {
   // Chave de idempotencia da origem (o `jobId` do pipeline do WhatsApp). Um
   // retry reaproveita a extracao existente em vez de criar outra orfa.
   idempotencyKey   String?            @unique @map("idempotency_key")
+  // Comprovante de origem (plano 021): ID da transação lido na imagem, ou uma
+  // impressão de valor, data e recebedor. Serve para avisar quando o mesmo
+  // comprovante chega de novo.
+  receiptRef       String?            @map("receipt_ref")
   createdAt        DateTime           @default(now()) @map("created_at")
   updatedAt        DateTime           @updatedAt @map("updated_at")
 
@@ -700,6 +704,7 @@ model AiExtractedTransaction {
 
   @@index([transactionId])
   @@index([userId])
+  @@index([userId, receiptRef])
   @@map("ai_extracted_transactions")
 }
 

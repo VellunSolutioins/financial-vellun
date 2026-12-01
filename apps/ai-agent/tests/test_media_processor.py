@@ -61,7 +61,7 @@ class _FakeResolver:
         self._resolution = resolution
         self.identities: list = []
 
-    async def interpret_image(self, content, mime, caption, context, identity=None):
+    async def interpret_image(self, content, mime, caption, context, identity=None, user_id=None):
         self.identities.append(identity)
         return self._resolution
 
@@ -94,7 +94,7 @@ class _FakeProcessor:
     async def handle_intent(
         self, phone, user_id, intent, raw, last_inbound_id=None,
         *, response_prefix="", force_confirm=False, confirm_question=None, contact=None,
-        receipt_reading=None,
+        receipt_reading=None, receipt_ref=None,
     ):
         self.handle_calls.append(
             {

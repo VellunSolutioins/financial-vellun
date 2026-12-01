@@ -69,6 +69,9 @@ class ConversationState:
     # de um lançamento novo: ver ``action_processor``. Chave opcional, como a
     # anterior: estado gravado antes dela é lido sem ela.
     pending_action: dict | None = None
+    # Comprovante que abriu a pergunta (plano 021, Fase 3): segue até a
+    # extração confirmada, para avisar quando ele chegar de novo. Opcional.
+    receipt_ref: str | None = None
 
     def belongs_to(self, contact: dict) -> bool:
         """``True`` se o vínculo atual do número é o mesmo da pergunta pendente."""
@@ -98,6 +101,7 @@ class ConversationState:
                 "attempts": self.attempts,
                 "confirmedAmount": self.confirmed_amount,
                 "pendingAction": self.pending_action,
+                "receiptRef": self.receipt_ref,
             },
             ensure_ascii=False,
         )
@@ -130,6 +134,7 @@ class ConversationState:
         attempts = data.get("attempts")
         confirmed = data.get("confirmedAmount")
         action = data.get("pendingAction")
+        receipt_ref = data.get("receiptRef")
         return ConversationState(
             pending_intent=intent,
             awaiting_confirmation=bool(data.get("awaitingConfirmation")),
@@ -147,6 +152,7 @@ class ConversationState:
                 else None
             ),
             pending_action=action if isinstance(action, dict) else None,
+            receipt_ref=receipt_ref if isinstance(receipt_ref, str) else None,
         )
 
     def is_expired(self, ttl_seconds: int) -> bool:
