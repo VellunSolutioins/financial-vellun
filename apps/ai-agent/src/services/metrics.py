@@ -137,6 +137,10 @@ KNOWN_COUNTERS = (
     "receipt_outcome_ask_direction",
     "receipt_outcome_not_receipt",
     "receipt_identity_unavailable",
+    # Foto recusada com `whatsapp_receipts` desligada, e foto que deixou de
+    # lado uma confirmação que esperava resposta (plano 021, Fase 0).
+    "receipt_disabled",
+    "pending_replaced_by_receipt",
     # Agrupamento
     # `flusher_polls` e `flusher_groups_found` respondem se vale sair do
     # polling: a razão entre eles é a fração de ciclos que encontrou trabalho.

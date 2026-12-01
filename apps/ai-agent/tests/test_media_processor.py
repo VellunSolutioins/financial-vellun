@@ -173,7 +173,7 @@ def test_audio_creates_and_echoes_transcription():
     assert "Lançamento criado!" in reply
 
 
-def test_image_asks_for_confirmation():
+def test_image_asks_for_confirmation(receipts_on):
     item = InboundMessage(phone="+5511", kind="image", media_id="img1", message_id="wamid.I")
     resolver = _FakeResolver(
         MediaResolution(
@@ -210,7 +210,7 @@ def test_audio_transcription_failure_returns_fallback():
     assert proc.handle_calls == []
 
 
-def test_image_vision_unavailable_returns_fallback():
+def test_image_vision_unavailable_returns_fallback(receipts_on):
     item = InboundMessage(phone="+5511", kind="image", media_id="img1")
     reply, proc = _run(
         contact={"userId": "u1"},
@@ -248,4 +248,20 @@ def test_blocks_without_subscription_before_media_processing():
         gate=_FakeGate(allowed=False, message="Regularize sua assinatura."),
     )
     assert reply == "Regularize sua assinatura."
+    assert proc.handle_calls == []
+
+
+def test_image_with_receipts_off_asks_to_type():
+    from src.services.media_resolver import RECEIPTS_DISABLED_MESSAGE
+
+    item = InboundMessage(phone="+5511", kind="image", media_id="img1")
+    resolver = _FakeResolver(MediaResolution(fallback_message=IMAGE_FALLBACK))
+    reply, proc = _run(
+        contact={"userId": "u1"},
+        media=(b"img", "image/jpeg"),
+        resolver=resolver,
+        item=item,
+    )
+    assert reply == RECEIPTS_DISABLED_MESSAGE
+    assert resolver.identities == []  # nem leu a imagem
     assert proc.handle_calls == []

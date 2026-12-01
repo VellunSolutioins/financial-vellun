@@ -49,6 +49,14 @@ export const FEATURE_CATALOG = {
       'O agente corrige ou exclui lançamentos dos últimos 30 dias, sempre com confirmação.',
     defaultEnabled: false,
   },
+  // docs/plans/021: só ligar com a OpenAI e o token da Meta configurados no
+  // worker e a leitura validada na coleção de avaliação.
+  whatsapp_receipts: {
+    label: 'Comprovante por foto no WhatsApp',
+    description:
+      'O agente lê foto de comprovante e propõe o lançamento, sempre com confirmação. Desligada, a foto recebe um pedido para digitar o lançamento.',
+    defaultEnabled: false,
+  },
 } as const satisfies Record<FeatureKey, FeatureDefinition>;
 
 export const FEATURE_KEYS = Object.keys(FEATURE_CATALOG) as FeatureKey[];

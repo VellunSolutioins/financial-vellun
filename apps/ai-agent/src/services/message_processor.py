@@ -108,7 +108,8 @@ _HELP_EDIT = (
     "• \"apaga o último\"\n"
     "• \"corrige o mercado de ontem, foi 45\"\n\n"
 )
-_HELP_MEDIA = "Também entendo *áudio* 🎙️ e *foto de comprovante* 📸.\n\n"
+_HELP_MEDIA = "Também entendo *áudio* 🎙️.\n\n"
+_HELP_MEDIA_RECEIPTS = "Também entendo *áudio* 🎙️ e *foto de comprovante* 📸.\n\n"
 
 
 def build_help_message(features: dict[str, bool] | None = None) -> str:
@@ -131,7 +132,8 @@ def build_help_message(features: dict[str, bool] | None = None) -> str:
     if features.get("whatsapp_edit"):
         sections.append(_HELP_EDIT)
     in_app.append("transferir entre suas contas")
-    sections.append(_HELP_MEDIA)
+    # Foto só aparece com `whatsapp_receipts` ligada (plano 021, Fase 0).
+    sections.append(_HELP_MEDIA_RECEIPTS if features.get("whatsapp_receipts") else _HELP_MEDIA)
     listed = ", ".join(in_app[:-1]) + " ou " + in_app[-1]
     sections.append(
         "Se faltar alguma informação, eu pergunto antes de registrar. "
@@ -381,6 +383,20 @@ class MessageProcessor:
         if pre_extracted is not None:
             # Comprovante: a visão já extraiu o intent no consumer de entrada.
             intent = FinancialIntent(**pre_extracted)
+            # Uma foto no meio de outra pergunta deixa a pendência de lado, como
+            # um lançamento novo por texto, e avisa. Antes ela era substituída
+            # sem aviso, e numa sequência de fotos só a última era confirmada.
+            state = await conversation_manager.get(phone)
+            if state.awaiting_confirmation:
+                await conversation_manager.clear(phone)
+                if state.belongs_to(contact):
+                    metrics.incr("pending_replaced_by_receipt")
+                    notice = (
+                        DISCARDED_ACTION_NOTICE
+                        if state.pending_action is not None
+                        else self._discarded_notice(state.pending_intent)
+                    )
+                    response_prefix = notice + response_prefix
         else:
             state = await conversation_manager.get(phone)
 

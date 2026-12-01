@@ -29,5 +29,9 @@ class FeatureFlags:
         body = response.json()
         return {key: bool(value) for key, value in body.items()} if isinstance(body, dict) else {}
 
+    async def is_enabled(self, key: str) -> bool:
+        """Uma flag; desligada se a API não respondeu."""
+        return bool((await self.enabled()).get(key))
+
 
 feature_flags = FeatureFlags()

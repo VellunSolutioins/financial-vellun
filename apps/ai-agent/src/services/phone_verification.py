@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from ..messaging.base import TransientError
 from .api_client import api_client
+from .feature_flags import feature_flags
 from .metrics import metrics
 from .welcome_service import build_welcome_message
 
@@ -108,7 +109,8 @@ class PhoneVerificationService:
         if status == "verified":
             metrics.incr("phone_verified")
             logger.info("Número verificado pelo código enviado ao bot")
-            return VerificationOutcome(status, build_welcome_message(body.get("name")))
+            receipts = await feature_flags.is_enabled("whatsapp_receipts")
+            return VerificationOutcome(status, build_welcome_message(body.get("name"), receipts))
         if status == "invalid_code":
             metrics.incr("phone_verification_invalid")
             return VerificationOutcome(status, INVALID_CODE_MESSAGE)

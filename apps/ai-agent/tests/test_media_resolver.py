@@ -93,3 +93,27 @@ async def test_rollback_usa_a_leitura_antiga(classifier, monkeypatch):
     assert classifier.calls == ["classify_image"]
     assert result.intent.amount == 80.0
     assert result.receipt is None
+
+
+def test_ajuda_so_cita_foto_com_a_flag_ligada():
+    from src.services.message_processor import build_help_message
+
+    ligada = build_help_message({"whatsapp_receipts": True})
+    desligada = build_help_message({})
+
+    assert "foto de comprovante" in ligada
+    assert "foto de comprovante" not in desligada
+    assert "*áudio*" in desligada  # o áudio não depende da flag
+
+
+def test_midia_nao_suportada_nao_promete_foto():
+    assert "foto" not in mr.UNSUPPORTED_MEDIA_MESSAGE
+
+
+def test_boas_vindas_so_cita_foto_com_a_flag_ligada():
+    from src.services.welcome_service import build_welcome_message
+
+    assert "comprovante" in build_welcome_message("Maria", receipts=True)
+    sem_foto = build_welcome_message("Maria")
+    assert "comprovante" not in sem_foto
+    assert "áudio" in sem_foto

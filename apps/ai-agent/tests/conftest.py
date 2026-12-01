@@ -59,6 +59,24 @@ def no_feature_flags():
     del feature_flags.enabled
 
 
+@pytest.fixture
+def receipts_on(no_feature_flags):
+    """Liga ``whatsapp_receipts`` (foto de comprovante, plano 021).
+
+    Devolve o stub de ``no_feature_flags`` no fim, para ele mesmo se desfazer.
+    """
+    from src.services.feature_flags import feature_flags
+
+    previous = feature_flags.enabled
+
+    async def _on() -> dict[str, bool]:
+        return {"whatsapp_receipts": True}
+
+    feature_flags.enabled = _on  # type: ignore[method-assign]
+    yield
+    feature_flags.enabled = previous  # type: ignore[method-assign]
+
+
 @pytest.fixture(autouse=True)
 def payments_off():
     """Baixa e fatura desligadas (``whatsapp_payments``), sem chamar a API.

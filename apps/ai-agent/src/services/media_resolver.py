@@ -24,9 +24,18 @@ from .whatsapp_media import whatsapp_media
 
 logger = logging.getLogger(__name__)
 
+# Não cita a foto: ela depende da flag `whatsapp_receipts`, e esta mensagem
+# não pode prometer o que talvez esteja desligado.
 UNSUPPORTED_MEDIA_MESSAGE = (
-    "Por enquanto só consigo processar texto, áudio e foto de comprovante 🙂. "
-    "Esse tipo de mensagem ainda não é suportado."
+    "Esse tipo de mensagem eu ainda não consigo ler. "
+    "Me mande o lançamento por texto ou áudio 🙂"
+)
+
+#: Foto com `whatsapp_receipts` desligada (plano 021, Fase 0). Respondida antes
+#: do download e da visão: sem custo.
+RECEIPTS_DISABLED_MESSAGE = (
+    "Ainda não consigo ler foto de comprovante 📸. "
+    'Me mande o lançamento por texto ou áudio, por exemplo: "paguei 150 no Pix pro João".'
 )
 
 
