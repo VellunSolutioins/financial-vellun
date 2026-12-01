@@ -14,7 +14,8 @@ export const CONTEUDO_EXPURGADO = '[conteúdo removido por retenção]';
  * Retenção do conteúdo das conversas com a IA (plano de segurança, S4).
  *
  * `ai_messages.content` e `ai_extracted_transactions.raw_input` guardam o que a
- * pessoa escreveu — inclusive o que ela mandou por engano. Passado o prazo,
+ * pessoa escreveu — inclusive o que ela mandou por engano. A leitura de um
+ * comprovante (`extracted_payload.receipt`) guarda dados de terceiros. Passado o prazo,
  * nada disso é necessário: o lançamento criado já vive em `transactions`, e o
  * histórico recente que alimenta o contexto do agente é de dias, não de meses.
  *
@@ -50,9 +51,11 @@ export class AiRetentionService {
     try {
       const mensagens = await this.purgarMensagens(limite);
       const extracoes = await this.purgarExtracoes(limite);
-      if (mensagens > 0 || extracoes > 0) {
+      const leituras = await this.purgarLeiturasDeComprovante(limite);
+      if (mensagens > 0 || extracoes > 0 || leituras > 0) {
         this.logger.log(
-          `Retenção de IA: ${mensagens} mensagem(ns) e ${extracoes} extração(ões) sem conteúdo`,
+          `Retenção de IA: ${mensagens} mensagem(ns) e ${extracoes} extração(ões) sem conteúdo, ` +
+            `${leituras} leitura(s) de comprovante removida(s)`,
         );
       }
       return { mensagens, extracoes };
@@ -105,6 +108,28 @@ export class AiRetentionService {
       });
       total += count;
       if (lote.length < LOTE) break;
+    }
+    return total;
+  }
+
+  /**
+   * A leitura de um comprovante (`extracted_payload.receipt`, plano 021) traz
+   * nome e documento mascarado de terceiros: pagador e recebedor. Sai no mesmo
+   * prazo do texto. O resto do payload (o lançamento extraído) fica.
+   */
+  private async purgarLeiturasDeComprovante(limite: Date): Promise<number> {
+    let total = 0;
+    for (;;) {
+      const count = await this.prisma.$executeRaw`
+        UPDATE "ai_extracted_transactions"
+        SET "extracted_payload" = "extracted_payload" - 'receipt'
+        WHERE "id" IN (
+          SELECT "id" FROM "ai_extracted_transactions"
+          WHERE "created_at" < ${limite} AND jsonb_exists("extracted_payload", 'receipt')
+          LIMIT ${LOTE}
+        )`;
+      total += count;
+      if (count < LOTE) break;
     }
     return total;
   }

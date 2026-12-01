@@ -231,3 +231,11 @@ async def test_consulta_de_repetido(monkeypatch, response, expected):
     monkeypatch.setattr(rh.api_client, "get", fake_get)
     assert await rh.receipt_history.find_launched("u1", "h:abc/def") == expected
     assert paths == ["/internal/users/u1/receipts/h%3Aabc%2Fdef"]
+
+
+def test_aviso_de_repetido_usa_o_dia_de_brasilia():
+    """Revisão: lançado às 22h30 de 12/11 (01h30Z do dia 13) aparecia como 13/11."""
+    from src.services.receipt_history import duplicate_notice
+
+    notice = duplicate_notice({"launchedAt": "2026-11-13T01:30:00.000Z"})
+    assert "já foi lançado em 12/11/2026." in notice

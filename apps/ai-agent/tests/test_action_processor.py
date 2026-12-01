@@ -410,3 +410,75 @@ async def test_gasto_com_valor_sem_conta_em_aberto_segue_sem_aviso(baixa):
 
     assert resposta.startswith("Lançamento criado! Despesa de R$ 120,00")
     assert baixa.api.posts == []
+
+
+# ── Comprovante (plano 021, revisão da Fase 3) ──────────────────────────────
+
+
+class _Extracoes:
+    """Registra as extrações gravadas, com o comprovante de origem."""
+
+    def __init__(self) -> None:
+        self.gravadas: list[dict] = []
+
+    async def log_extraction(self, **kwargs):
+        self.gravadas.append(kwargs)
+        return f"ext-{len(self.gravadas)}"
+
+    async def log_message(self, *args, **kwargs):
+        return "msg-1"
+
+
+def _job_de_comprovante(intent: FinancialIntent, ref: str):
+    from src.messaging.contracts import ProcessingJobV1
+    from tests.test_conversation_flows import RECEBIDA
+
+    return ProcessingJobV1(
+        job_id="job-comprovante",
+        phone=PHONE,
+        combined_message="comprovante (imagem)",
+        source_message_ids=["m0"],
+        first_received_at=RECEBIDA,
+        pre_extracted_intent=intent.model_dump(mode="json"),
+        force_confirm=True,
+        confirm_question="Li o comprovante. Confirma?",
+        receipt_ref=ref,
+    )
+
+
+async def test_baixa_por_comprovante_registra_o_comprovante(baixa, monkeypatch):
+    """Sem isso, mandar o mesmo boleto de novo (a conta já paga) duplicava o gasto."""
+    extracoes = _Extracoes()
+    monkeypatch.setattr(module, "audit_service", extracoes)
+
+    pergunta = await mp.message_processor.process_job(
+        _job_de_comprovante(baixa_de(amount=120), "id:BOLETO1")
+    )
+    assert pergunta.startswith("Marcar como paga *Luz — R$ 120,00*")
+    assert (await pendente()).pending_action["receipt_ref"] == "id:BOLETO1"
+
+    await baixa.enviar("sim")
+
+    assert extracoes.gravadas[-1]["receipt_ref"] == "id:BOLETO1"
+    assert extracoes.gravadas[-1]["transaction_id"] == "t-luz"
+    assert extracoes.gravadas[-1]["status"] == "confirmed"
+
+
+async def test_nao_a_oferta_de_baixa_leva_o_comprovante_ao_lancamento_novo(baixa, monkeypatch):
+    extracoes = _Extracoes()
+    monkeypatch.setattr(mp, "audit_service", extracoes)
+    intent = baixa_de(
+        intent=IntentType.create_transaction,
+        description="Luz",
+        amount=120,
+        transaction_date="2026-09-27",
+        category_name="Mercado",
+    )
+
+    await mp.message_processor.process_job(_job_de_comprovante(intent, "id:PIX1"))
+    oferta = await baixa.enviar("sim")
+    assert "*Luz — R$ 120,00* em aberto" in oferta  # ofereceu dar baixa na Luz
+    await baixa.enviar("não")  # é um gasto novo
+
+    confirmada = [e for e in extracoes.gravadas if e["status"] == "confirmed"]
+    assert confirmada and confirmada[-1]["receipt_ref"] == "id:PIX1"

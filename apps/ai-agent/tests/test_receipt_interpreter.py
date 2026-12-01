@@ -234,9 +234,30 @@ def test_legenda_explicita_vence_a_inferencia(caption, expected):
     assert to_intent(_reading(payee=SOMEONE), Identity(), caption).outcome == expected
 
 
-def test_legenda_vence_o_documento():
-    reading = _reading(payer=ME, payee=SOMEONE)
-    assert to_intent(reading, USER, "recebi de volta").outcome == ri.INCOME
+def test_documento_vence_a_legenda_ambigua():
+    """Revisão: "pagamento do cliente Ana" num Pix recebido pelo usuário virava despesa."""
+    reading = _reading(payer=SOMEONE, payee=ME)
+    assert to_intent(reading, USER, "pagamento do cliente Ana").outcome == ri.INCOME
+    # Mesmo uma legenda com o sentido explícito não desmente o documento.
+    assert to_intent(reading, USER, "paguei").outcome == ri.INCOME
+
+
+def test_legenda_ambigua_nao_decide_sem_prova():
+    # "Pagamento" e "compra" descrevem, não dizem o sentido: o agente pergunta.
+    assert to_intent(_reading(payee=SOMEONE), Identity(), "pagamento").outcome == ri.ASK_DIRECTION
+
+
+def test_juros_na_legenda_nao_e_movimentacao():
+    """Revisão: "juros do empréstimo" virava transferência entre contas."""
+    reading = _reading(operation=ReceiptOperation.boleto, payer=ME)
+    result = to_intent(reading, USER, "juros do empréstimo")
+    assert result.outcome == ri.SETTLE_BILL
+
+
+def test_movimentacao_pela_legenda_nao_afirma_contas_proprias():
+    result = to_intent(_reading(payer=ME, payee=SOMEONE), USER, "resgate do investimento")
+    assert result.outcome == ri.OWN_TRANSFER
+    assert result.response_prefix == ri.MOVEMENT_CAPTION_PREFIX
 
 
 def test_agendamento_lanca_na_data_agendada():

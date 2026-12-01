@@ -8,10 +8,11 @@ leitura vira um ``FinancialIntent``:
 3. pagamento de fatura → ``pay_invoice``;
 4. pagador e recebedor são o usuário (ou a mesma pessoa), depósito ou saque →
    transferência própria, que não é receita nem despesa;
-5. legenda com tipo explícito ("recebi", "paguei") → vale a legenda;
-6. recebedor é o usuário → receita; pagador é o usuário → despesa (boleto e
+5. recebedor é o usuário → receita; pagador é o usuário → despesa (boleto e
    conta de consumo viram ``settle_bill``, que dá baixa no que estiver em
    aberto ou cai num lançamento novo);
+6. sem essa prova, legenda com o sentido explícito ("recebi", "paguei") →
+   vale a legenda;
 7. o usuário comprovadamente não está em nenhum dos lados → perguntar;
 8. sem identidade conclusiva, vale o que o comprovante diz ("enviado",
    "recebido") e, por fim, o tipo de operação (cupom e maquininha são compra);
@@ -45,7 +46,7 @@ from ..schemas.receipt_reading import (
 )
 from .confirmation_rules import format_brl
 from .intent_classifier import MOVEMENT_KEYWORDS
-from .reply_parsers import parse_type, tokens
+from .reply_parsers import parse_direction, tokens
 
 # Resultados (também usados pelo placar de scripts/eval_receipts.py).
 EXPENSE = "expense"
@@ -57,6 +58,9 @@ ASK_DIRECTION = "ask_direction"
 NOT_RECEIPT = "not_receipt"
 
 OWN_TRANSFER_PREFIX = "Li o comprovante: é dinheiro entre contas suas.\n"
+#: Movimentação dita na legenda (empréstimo, aporte, resgate...): o comprovante
+#: não prova que foi entre contas do usuário, então o texto não afirma isso.
+MOVEMENT_CAPTION_PREFIX = "Li o comprovante.\n"
 
 _BILLS = (ReceiptOperation.boleto, ReceiptOperation.utility_bill)
 _PURCHASES = (ReceiptOperation.card_purchase, ReceiptOperation.store_receipt)
@@ -198,9 +202,16 @@ def _same_party(payer: ReceiptParty | None, payee: ReceiptParty | None) -> bool:
 # ── Decisão ─────────────────────────────────────────────────────────────────
 
 
+#: Como no texto (intent_classifier): juros, tarifa e rendimento de um
+#: empréstimo ou investimento são receita ou despesa, não movimentação.
+_NOT_MOVEMENT = ("juros", "tarifa", "rendimento", "rendeu")
+
+
 def _mentions_movement(caption: str) -> bool:
     text = caption.lower()
-    return any(keyword in text for keyword in MOVEMENT_KEYWORDS)
+    return any(keyword in text for keyword in MOVEMENT_KEYWORDS) and not any(
+        word in text for word in _NOT_MOVEMENT
+    )
 
 
 def _decide(
@@ -221,16 +232,20 @@ def _decide(
     if reading.operation in _OWN_MOVEMENTS:
         return OWN_TRANSFER
 
-    caption_type = parse_type(caption) if caption else None
+    # O documento ou o nome do usuário num dos lados é prova: vale mais que a
+    # legenda, que pode descrever o lançamento ("pagamento do cliente Ana").
+    if payee_user:
+        return INCOME
+    if payer_user:
+        return spent()
+
+    # Sem prova, vale a legenda, se disser o sentido com todas as letras.
+    caption_type = parse_direction(caption) if caption else None
     if caption_type == TransactionTypeEnum.income:
         return INCOME
     if caption_type == TransactionTypeEnum.expense:
         return spent()
 
-    if payee_user:
-        return INCOME
-    if payer_user:
-        return spent()
     if payer_user is False and payee_user is False:
         # O usuário não aparece em nenhum dos lados: chutar seria pior que perguntar.
         return ASK_DIRECTION
@@ -310,7 +325,11 @@ def to_intent(
             transaction_date=date,
             confidence=confidence,
         )
-        result.response_prefix = OWN_TRANSFER_PREFIX
+        result.response_prefix = (
+            MOVEMENT_CAPTION_PREFIX
+            if caption and _mentions_movement(caption)
+            else OWN_TRANSFER_PREFIX
+        )
         return result
 
     if outcome == PAY_INVOICE:

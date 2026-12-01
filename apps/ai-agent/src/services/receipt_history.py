@@ -11,10 +11,11 @@ Falha na consulta não impede o lançamento: só não há aviso.
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import datetime
 from urllib.parse import quote
 
 from .api_client import api_client
+from .clock import local_date
 from .confirmation_rules import format_brl
 from .metrics import metrics
 
@@ -22,10 +23,12 @@ logger = logging.getLogger(__name__)
 
 
 def _br_date(iso: str | None) -> str | None:
+    """Instante ISO (UTC) → dia em Brasília: 22h30 de 12/11 não vira 13/11."""
     try:
-        return date.fromisoformat((iso or "")[:10]).strftime("%d/%m/%Y")
+        instant = datetime.fromisoformat((iso or "").replace("Z", "+00:00"))
     except ValueError:
         return None
+    return local_date(instant).strftime("%d/%m/%Y")
 
 
 def duplicate_notice(launched: dict) -> str:

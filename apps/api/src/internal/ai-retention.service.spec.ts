@@ -11,6 +11,8 @@ function createPrismaMock(mensagens = 0, extracoes = 0) {
       findMany: jest.fn().mockResolvedValueOnce(ids(extracoes)).mockResolvedValue([]),
       updateMany: jest.fn().mockResolvedValue({ count: extracoes }),
     },
+    // Leitura de comprovante removida do payload (SQL direto: tirar uma chave do JSONB).
+    $executeRaw: jest.fn().mockResolvedValue(0),
   };
 }
 
@@ -39,6 +41,21 @@ describe('AiRetentionService', () => {
       where: { id: { in: ['id-0'] } },
       data: { rawInput: CONTEUDO_EXPURGADO },
     });
+  });
+
+  it('tira a leitura de comprovante do payload em lotes, depois do prazo', async () => {
+    const prisma = createPrismaMock();
+    prisma.$executeRaw.mockResolvedValueOnce(500).mockResolvedValueOnce(3);
+
+    await createService(prisma, '90').purgeExpired();
+
+    // Lote cheio pede outra rodada; o segundo, incompleto, encerra.
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
+    const [strings, limite] = prisma.$executeRaw.mock.calls[0];
+    const sql = (strings as string[]).join('?');
+    expect(sql).toContain(`"extracted_payload" - 'receipt'`);
+    expect(sql).toContain(`jsonb_exists("extracted_payload", 'receipt')`);
+    expect((limite as Date).getTime()).toBeLessThan(Date.now());
   });
 
   it('usa 90 dias quando a configuração está ausente ou inválida', async () => {

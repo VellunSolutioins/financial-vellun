@@ -257,9 +257,21 @@ Custo por imagem igual nos dois (~16 mil tokens de entrada, US$ 0,0025). Cinco i
 - **Sentido incerto:** a pergunta vem na primeira mensagem ("…mas não sei se o dinheiro saiu ou entrou na sua conta. Foi uma despesa ou uma receita?"). A resposta "despesa" ou "receita" vale como correção e confirmação.
 - **A referência viaja com a pendência.** O "sim" chega num job sem a leitura, então a referência fica no estado da conversa (`receiptRef`, opcional; estado antigo continua legível) e vai para a extração **confirmada**, que é a que a API consulta.
 - **Sem ID da transação legível**, a referência é uma impressão (SHA-256) de valor, data e recebedor.
-- **Limitação:** comprovante que vira baixa ou pagamento de fatura (pelo `action_processor`) não grava a referência, porque essas ações não registram extração. Mandar de novo o boleto de uma conta já baixada não avisa; como a conta já não está em aberto, o agente propõe um lançamento novo com a confirmação de sempre.
+- **Baixa e fatura:** a referência fica na ação pendente. A baixa concluída grava uma extração confirmada ligada ao lançamento baixado, e o "não" à oferta de baixa leva a referência ao lançamento novo. **Limitação:** o pagamento de fatura não grava a referência (a resposta da API não traz o lançamento criado); mandar de novo o comprovante de uma fatura já paga encontra a fatura quitada.
 - **Não feitos:** `receipt_party_matched_by_document` e `receipt_party_matched_by_name`. O resultado por foto (`receipt_outcome_*`) e as correções (`receipt_corrected_on_confirm`) já mostram onde a leitura erra.
 - **Prompt:** a leitura não usa mais "Outros" como categoria padrão, como o prompt de texto.
+
+**Revisão das Fases 0 a 3 (`/code-review`, 2026-12-01).** Corrigido na mesma PR:
+
+1. A referência do comprovante só segue quando a resposta completa a própria pendência. Um lançamento novo no meio da pergunta não herda o comprovante.
+2. **Correção só com sentido explícito** (`reply_parsers.parse_direction`): "recebido", "entrou", "saiu", "paguei". "Pagamento", "compra" e "venda" descrevem, não corrigem. Mudar o sentido sempre mostra o resumo antes de gravar, mesmo com "sim".
+3. **"Não" só corrige no formato "não, foi X"** (`negated_correction`). "Não, já lancei ontem" cancela.
+4. **Retenção:** o job diário também tira `extracted_payload.receipt` (dados de terceiros) depois de 90 dias ([docs/011](../011-retencao-e-backups.md)), com teste de integração.
+5. **Identidade vence a legenda:** a legenda só decide quando o documento ou o nome não provam de que lado o usuário está, e só com sentido explícito.
+6. **Juros, tarifa e rendimento na legenda não são movimentação**, como no texto. Movimentação dita pela legenda responde "Li o comprovante." em vez de afirmar "entre contas suas".
+7. **Baixa e fatura levam a referência** (ver acima).
+8. **Retry do mesmo comprovante:** a pergunta aberta do mesmo comprovante é refeita sem o aviso "Deixei de lado".
+9. **Data do aviso de repetido em Brasília**, não em UTC.
 
 ### A confirmação mostra a leitura
 

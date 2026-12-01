@@ -257,3 +257,42 @@ def test_parse_summary_focus(texto, esperado):
 def test_periodo_nao_conta_como_valor():
     assert p.parse_amount(p.without_period("quanto gastei nos últimos 30 dias")) is None
     assert p.parse_amount(p.without_period("gastos de outubro de 2025")) is None
+
+
+# ── Sentido e correção na confirmação (plano 021, revisão da Fase 3) ────────
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("foi recebido", TransactionTypeEnum.income),
+        ("entrou", TransactionTypeEnum.income),
+        ("é receita", TransactionTypeEnum.income),
+        ("saiu da conta", TransactionTypeEnum.expense),
+        ("paguei", TransactionTypeEnum.expense),
+        # Descrevem o lançamento, não o sentido.
+        ("é o pagamento do João", None),
+        ("a compra do mercado", None),
+        ("recebi e paguei", None),  # os dois: não dá para afirmar
+    ],
+)
+def test_parse_direction_so_com_sentido_explicito(text, expected):
+    assert p.parse_direction(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "tail"),
+    [
+        ("não, foi recebido", "recebido"),
+        ("Não, foi 45", "45"),
+        ("nao era ontem", "ontem"),
+        ("não, é receita", "receita"),
+        ("n, foi 30", "30"),
+        # Um "não" que cita algo não é correção.
+        ("não, já lancei ontem", None),
+        ("não", None),
+        ("não sei", None),
+    ],
+)
+def test_negated_correction(text, tail):
+    assert p.negated_correction(text) == tail
