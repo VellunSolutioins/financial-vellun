@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     llm_provider: str = "rules"  # "openai" | "rules"
     openai_model: str = "gpt-4o-mini"
     openai_vision_model: str = ""  # vazio → usa openai_model (gpt-4o-mini é multimodal)
+    # Nível de detalhe da imagem na visão: "low" | "high" | "auto". "auto" é o
+    # padrão da própria API; mudar altera custo e acerto (scripts/eval_receipts.py).
+    openai_vision_detail: str = "auto"
     openai_transcription_model: str = "whisper-1"
     # Extração é leitura, não criação: com o default da API (1.0), duas frases
     # iguais já saíram com interpretações diferentes do parcelamento.

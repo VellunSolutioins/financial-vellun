@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service';
-import { startOfMonthUtc, endOfMonthUtc } from '../common/date.util';
+import { startOfMonthUtc, endOfMonthUtc, todaySaoPaulo } from '../common/date.util';
 
 import { CreateSpendingGoalDto } from './dto/create-spending-goal.dto';
 import { NET_EXPENSE_TYPES, netExpenseByCategory, roundCents } from '../transactions/net-expense';
@@ -32,11 +32,16 @@ function healthFromPercentage(percentage: number): { key: string; label: string 
 export class SpendingGoalsService {
   constructor(private prisma: PrismaService) {}
 
+  /**
+   * Mês corrente no calendário de São Paulo. Com `new Date()` valia o fuso do
+   * servidor (UTC em produção): no último dia do mês, a partir das 21h, a meta
+   * já contava o mês seguinte e mostrava gasto zero.
+   */
   private currentMonthRange() {
-    const now = new Date();
+    const today = todaySaoPaulo();
     return {
-      start: startOfMonthUtc(now.getFullYear(), now.getMonth()),
-      end: endOfMonthUtc(now.getFullYear(), now.getMonth()),
+      start: startOfMonthUtc(today.year, today.monthIndex),
+      end: endOfMonthUtc(today.year, today.monthIndex),
     };
   }
 

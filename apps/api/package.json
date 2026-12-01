@@ -97,6 +97,7 @@
       "**/*.(t|j)s"
     ],
     "coverageDirectory": "../coverage",
+    "globalSetup": "<rootDir>/../test/timezone-setup.ts",
     "testEnvironment": "node"
   }
 }

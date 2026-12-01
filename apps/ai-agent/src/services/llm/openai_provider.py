@@ -234,7 +234,13 @@ class OpenAiProvider(LlmProvider):
                     "role": "user",
                     "content": [
                         {"type": "text", "text": text_block},
-                        {"type": "image_url", "image_url": {"url": data_url}},
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": data_url,
+                                "detail": settings.openai_vision_detail or "auto",
+                            },
+                        },
                     ],
                 },
             ],
