@@ -127,6 +127,16 @@ KNOWN_COUNTERS = (
     "transcription_fail",
     "vision_success",
     "vision_fail",
+    # Leitura de comprovantes (plano 021): o que cada foto virou, e quando a
+    # API não respondeu quem é o usuário (a leitura segue sem identidade).
+    "receipt_outcome_expense",
+    "receipt_outcome_income",
+    "receipt_outcome_own_transfer",
+    "receipt_outcome_settle_bill",
+    "receipt_outcome_pay_invoice",
+    "receipt_outcome_ask_direction",
+    "receipt_outcome_not_receipt",
+    "receipt_identity_unavailable",
     # Agrupamento
     # `flusher_polls` e `flusher_groups_found` respondem se vale sair do
     # polling: a razão entre eles é a fração de ciclos que encontrou trabalho.

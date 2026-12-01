@@ -48,7 +48,7 @@ Não haverá treino nem fine-tuning de modelo. O "ensino" é feito com vocabulá
 1. **Flag do recurso.** Recomendado: uma flag `whatsapp_receipts`, que nasce desligada e controla a foto inteira (processamento e menção na ajuda). Desligada, a foto recebe uma resposta pedindo para digitar o lançamento, **antes** do download. Assim não há custo.
 2. **Foto com outra confirmação aberta.** Recomendado: (a) avisar que a pendência anterior foi deixada de lado, igual ao texto. Alternativa: (b) uma fila de comprovantes que confirma um de cada vez. Ela resolve o caso "mandei 3 fotos", mas exige estado novo, então fica fora deste plano.
 3. **Agendamento** ("Pix agendado", "pagamento agendado para 05/12"). ✅ **Decidido (2026-11-30):** lançar com a **data agendada**. A API já deixa em aberto o lançamento único em conta com data futura ([transaction_creator.py](../../apps/ai-agent/src/services/transaction_creator.py), `_is_future`), como faz com "boleto de 300 vence sexta". Assim ele aparece em "a pagar" e recebe baixa quando o dinheiro sair. Na coleção, um agendamento é rotulado pelo sentido (`expense` ou `income`), com `date` = data agendada.
-4. **Sentido que não dá para saber** (o usuário não aparece em nenhum dos lados e o comprovante não diz "enviado" nem "recebido"). Recomendado: perguntar "Esse valor saiu ou entrou na sua conta?" em vez de supor despesa.
+4. **Sentido que não dá para saber** (o usuário não aparece em nenhum dos lados e o comprovante não diz "enviado" nem "recebido"). ✅ **Adotada a recomendação na Fase 2 (2026-12-01):** o agente pergunta em vez de supor despesa. Na Fase 2 a pergunta ainda vem depois do "sim" ("É uma receita ou uma despesa?"); a Fase 3 deixa ela clara logo na primeira mensagem.
 5. **Comprovante repetido.** Recomendado: avisar e perguntar ("Esse comprovante já foi lançado em 12/11. Lançar de novo?"). Alternativa: recusar direto.
 6. **Onde guardar a coleção de avaliação.** Recomendado: fora do git (pasta ignorada `apps/ai-agent/.eval/`, com cópia num drive privado). Os comprovantes têm nome, documento e valores de terceiros.
 
@@ -75,7 +75,7 @@ Não haverá treino nem fine-tuning de modelo. O "ensino" é feito com vocabulá
 
 ### Timeout da visão
 
-- Em `extract_intent_from_image`, chamar `self._client.with_options(timeout=settings.openai_media_timeout_seconds)`, como faz a [transcrição](../../apps/ai-agent/src/services/transcription.py).
+- ✅ Feito na Fase 2: as duas chamadas de visão passam `timeout=settings.openai_media_timeout_seconds` na própria chamada, como a [transcrição](../../apps/ai-agent/src/services/transcription.py). Por chamada e não com `with_options`, que criaria outro client e quebraria a contagem de tokens do script de avaliação.
 
 ---
 
@@ -144,11 +144,29 @@ cd apps/ai-agent
 
 ## Fase 2 — Leitura estruturada e decisão em código
 
+✅ **Implementada (2026-12-01).** Ver [ADR 0025](../adrs/0025-comprovante-modelo-le-codigo-decide.md). Diferenças em relação ao que estava planejado:
+
+- A rota de identidade devolve uma **lista** de documentos (`documents`), não um só.
+- A leitura antiga (`extract_intent_from_image`) **fica** por uma release, atrás de `RECEIPT_READER=legacy`. Serve de rollback sem deploy e de linha de base no script de avaliação (`--reader legacy`).
+- O `card_name` da fatura é escolhido pelo modelo na lista de cartões do usuário, não pela instituição do beneficiário no código.
+- Regras a mais: pagador e recebedor com o mesmo nome contam como transferência própria mesmo sem identidade; depósito e saque também. Se o documento ou o nome provam que o usuário não está em nenhum dos lados, o agente pergunta em vez de seguir o rótulo "enviado".
+- Só a transferência própria ganha texto antes da resposta (`response_prefix`). Baixa e fatura já mostram o que vão fazer na pergunta do `action_processor`.
+- O caminho legado do pipeline (`MESSAGE_PIPELINE=legacy`) usa a mesma leitura.
+
+Teste de fumaça com 5 comprovantes sintéticos (Pix enviado, Pix recebido, TED entre contas próprias, boleto da Copel e Pix agendado; `gpt-4o-mini`, detalhe `auto`):
+
+| Leitor       | Resultado certo | Valor | Data | Erros                                                                                                              |
+| ------------ | --------------- | ----- | ---- | ------------------------------------------------------------------------------------------------------------------ |
+| `legacy`     | 3/5             | 5/5   | 4/5  | lançou a TED própria como despesa; boleto virou gasto novo em vez de baixa; agendamento lançado com a data de hoje |
+| `structured` | 5/5             | 5/5   | 5/5  | —                                                                                                                  |
+
+Custo por imagem igual nos dois (~16 mil tokens de entrada, US$ 0,0025). Cinco imagens sintéticas não substituem a coleção real: a liberação continua dependendo das metas da Fase 1.
+
 ### API (`apps/api`)
 
-- Rota interna `GET internal/users/:userId/identity`, no controller interno existente, com `InternalApiKeyGuard` e `assertCanUseProduct`. Devolve `{ names: string[], documentDigits: string | null }`:
-  - pessoa física: `[user.name]` e os dígitos do CPF (`IndividualProfile.cpf`);
-  - pessoa jurídica: `[user.name, companyName, tradeName]` e os dígitos do CNPJ.
+- Rota interna `GET internal/users/:userId/identity`, no controller interno existente, com `InternalApiKeyGuard` e `assertCanUseProduct`. Devolve `{ names: string[], documents: string[] }` (documentos só com dígitos):
+  - pessoa física: `[user.name]` e o CPF (`IndividualProfile.cpf`);
+  - pessoa jurídica: `[user.name, companyName, tradeName]`, sem repetir, e o CNPJ.
 - Fica fora do `findContactByPhone` de propósito: o contato vai junto da confirmação pendente no Redis, e o documento não deve ir para lá.
 
 ### Agente (`apps/ai-agent`)
@@ -173,44 +191,53 @@ cd apps/ai-agent
 - manda copiar nomes e documentos **como estão**, inclusive os asteriscos, e deixar nulo o que não está legível;
 - não recebe a identidade do usuário.
 
-`extract_intent_from_image` sai quando a Fase 2 estiver valendo.
+`extract_intent_from_image` fica atrás de `RECEIPT_READER=legacy` por uma release e depois sai.
 
 **Interpretador** `services/receipt_interpreter.py`, funções puras:
 
 - `party_is_user(party, identity) -> bool | None`:
-  - O documento tem precedência. Os dígitos visíveis do mascarado precisam bater posição a posição com `documentDigits`, com pelo menos 5 dígitos visíveis. Se baterem, `True`; se divergirem, `False`.
+  - O documento tem precedência. Os dígitos visíveis do mascarado precisam bater posição a posição com algum dos `documents`, com pelo menos 5 dígitos visíveis. Se baterem, `True`; se divergirem, `False`. Um CPF contra um usuário que só tem CNPJ (ou o contrário) é `False`.
   - Sem documento legível, compara o nome normalizado (sem acento, maiúsculas): primeiro nome e mais um nome ou inicial ("BRUNO F SILVA"). Os bancos truncam nomes.
   - Sem dados suficientes, `None`.
-- `to_intent(reading, identity, caption) -> Interpretation` (intent e texto da confirmação), aplicando estas regras em ordem:
+- `to_intent(reading, identity, caption, context) -> Interpretation` (resultado, intent e texto antes da resposta), aplicando estas regras em ordem:
 
-| #   | Condição                                                                          | Resultado                                                                                     |
-| --- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| 1   | `is_receipt` falso ou sem valor                                                   | fallback atual (`IMAGE_FALLBACK`)                                                             |
-| 2   | `card_invoice`                                                                    | `pay_invoice`, com `card_name` pela instituição do beneficiário                               |
-| 3   | pagador **e** recebedor são o usuário                                             | `unsupported_movement`                                                                        |
-| 4   | recebedor é o usuário, ou `direction_label = received`                            | receita (`create_transaction`)                                                                |
-| 5   | `boleto` ou `utility_bill`, pago pelo usuário                                     | `settle_bill`. Sem conta parecida em aberto, o `action_processor` já cai em lançamento novo   |
-| 6   | pagador é o usuário, `direction_label = sent`, `card_purchase` ou `store_receipt` | despesa                                                                                       |
-| 7   | nada acima                                                                        | perguntar o sentido (decisão 4)                                                               |
-| —   | `status = scheduled`                                                              | `transaction_date` = `scheduled_date` (nasce em aberto se futura); aplicado depois do sentido |
+| #   | Condição                                                                    | Resultado                                                                                                                          |
+| --- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `is_receipt` falso ou sem valor                                             | fallback atual (`IMAGE_FALLBACK`)                                                                                                  |
+| 2   | legenda fala de dinheiro entre contas ("pra minha conta", "aporte")         | `unsupported_movement`                                                                                                             |
+| 3   | `card_invoice`                                                              | `pay_invoice`, com o `card_name` lido                                                                                              |
+| 4   | pagador **e** recebedor são o usuário, ou a mesma pessoa; depósito ou saque | `unsupported_movement`                                                                                                             |
+| 5   | legenda com tipo explícito ("recebi", "paguei")                             | vale a legenda                                                                                                                     |
+| 6   | recebedor é o usuário                                                       | receita (`create_transaction`)                                                                                                     |
+| 7   | pagador é o usuário                                                         | despesa; `boleto` e `utility_bill` viram `settle_bill` (sem conta parecida em aberto, o `action_processor` cai em lançamento novo) |
+| 8   | o usuário comprovadamente não está em nenhum dos lados                      | perguntar o sentido (decisão 4)                                                                                                    |
+| 9   | `direction_label` `received` / `sent`                                       | receita / despesa (ou `settle_bill`)                                                                                               |
+| 10  | `boleto`/`utility_bill`; `card_purchase`/`store_receipt`                    | `settle_bill`; despesa                                                                                                             |
+| 11  | nada acima                                                                  | perguntar o sentido (decisão 4)                                                                                                    |
+| —   | `status = scheduled`                                                        | `transaction_date` = `scheduled_date` (nasce em aberto se futura)                                                                  |
 
-- Uma legenda explícita ("recebi do cliente", "transferi pra mim") **vence** a inferência. Usa `parsers.parse_type` e os padrões de `unsupported_movement` já usados no texto.
+- A categoria lida só vale se for do grupo do tipo decidido (despesa ou receita).
+- Compra parcelada na maquininha vira `parcelado` com as parcelas lidas.
 - `pay_invoice` e `settle_bill` com `whatsapp_payments` desligada seguem o comportamento atual do texto.
 
 **Onde entra:**
 
 - [inbound_consumer.py](../../apps/ai-agent/src/consumers/inbound_consumer.py) busca a identidade junto do contexto, só para imagem. Ela vive só durante a mensagem: não vai para o job, para o Redis nem para o log.
-- [media_resolver.py](../../apps/ai-agent/src/services/media_resolver.py) `_resolve_image` passa a chamar `read_receipt` e depois `to_intent`. O `MediaResolution` não muda de forma.
-- `pay_invoice`, `settle_bill` e `unsupported_movement` já passam por `handle_intent` antes do `force_confirm`. As duas ações confirmam no `action_processor` ([ADR 0024](../adrs/0024-agente-age-sobre-lancamentos-existentes.md)). Revisar o `UNSUPPORTED_MOVEMENT_MESSAGE` para soar bem também como resposta a uma foto.
+- [media_resolver.py](../../apps/ai-agent/src/services/media_resolver.py) `interpret_image` chama `read_receipt` e depois `to_intent` (ou a leitura antiga, com `RECEIPT_READER=legacy`). O `MediaResolution` ganha `response_prefix` e `receipt`.
+- O `ProcessingJobV1` ganha `receiptReading` (opcional), e o job leva `responsePrefix`.
+- `pay_invoice`, `settle_bill` e `unsupported_movement` já passam por `handle_intent` antes do `force_confirm`. As duas ações confirmam no `action_processor` ([ADR 0024](../adrs/0024-agente-age-sobre-lancamentos-existentes.md)). A transferência própria recebe "Li o comprovante: é dinheiro entre contas suas." antes do `UNSUPPORTED_MOVEMENT_MESSAGE`.
 - O `ReceiptReading` vai no `extractedPayload` da extração (campo `receipt`), para auditoria e para comparar depois com o que o usuário confirmou. Ele tem dados de terceiros, como o `rawInput` de texto já tem, e segue a mesma retenção ([docs/011](../011-retencao-e-backups.md)).
+- Métricas novas: `receipt_outcome_<resultado>` e `receipt_identity_unavailable` (a API não respondeu a identidade; a leitura segue só com os rótulos).
 
-**ADR 0025**, "Comprovante: o modelo lê, o código decide", registra a divisão em duas etapas e o documento do usuário fora da OpenAI.
+### Testes
 
-### Testes (pytest, sem OpenAI)
-
-- `tests/test_receipt_interpreter.py`: tabela com cada linha das regras, legenda vencendo inferência, PJ com CNPJ e nome truncado.
+- `tests/test_receipt_interpreter.py`: cada regra da tabela, documento mascarado (com `*` e `•`), nome truncado ou abreviado, homônimo com documento diferente, empresa por CNPJ, legenda vencendo a inferência, agendamento e categoria do grupo errado.
   - CPF e CNPJ de teste são **gerados por função** dentro do teste. O hook do repositório recusa CPF válido escrito literalmente.
-- `tests/test_media_resolver.py` / `test_inbound_consumer.py`: identidade buscada só para imagem e fora do job publicado; leitura sem valor vira fallback.
+- `tests/test_media_resolver.py`: leitura estruturada, fallbacks e rollback para `legacy`.
+- `tests/test_inbound_consumer.py`: a identidade vai ao resolvedor, mas não ao job publicado.
+- `tests/test_processing_consumer.py`: a leitura chega à extração; a transferência própria explica e não lança.
+- API: `internal.service.spec.ts` cobre pessoa física, jurídica, sem assinatura e usuário inexistente.
+- `scripts/eval_receipts.py` ganha `--reader`, lê `identity.json` e mede `status` e `operation` quando o rótulo os tiver.
 
 ---
 

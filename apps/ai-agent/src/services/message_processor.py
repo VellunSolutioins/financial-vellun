@@ -269,6 +269,7 @@ class MessageProcessor:
                 pre_extracted=job.pre_extracted_intent,
                 force_confirm=job.force_confirm,
                 confirm_question=job.confirm_question,
+                receipt_reading=job.receipt_reading,
                 received_at=job.first_received_at,
             )
         finally:
@@ -305,6 +306,7 @@ class MessageProcessor:
         pre_extracted: dict | None = None,
         force_confirm: bool = False,
         confirm_question: str | None = None,
+        receipt_reading: dict | None = None,
         received_at: datetime | None = None,
     ) -> str:
         """Núcleo do processamento; devolve a resposta enviada ao usuário.
@@ -480,6 +482,7 @@ class MessageProcessor:
             idempotency_key=idempotency_key,
             contact=contact,
             original_message=original_message,
+            receipt_reading=receipt_reading,
             reference_date=reference,
             confirmed_amount=confirmed_amount,
             check_open_items=check_open_items,
@@ -537,6 +540,7 @@ class MessageProcessor:
         reference_date: date | None = None,
         confirmed_amount: float | None = None,
         check_open_items: bool = True,
+        receipt_reading: dict | None = None,
     ) -> str:
         """Trata um ``FinancialIntent`` já extraído (texto, áudio ou imagem).
 
@@ -549,6 +553,8 @@ class MessageProcessor:
         mensagem que abriu o lançamento, quando ele veio sendo completado por
         respostas. ``reference_date`` é o dia dessa mensagem.
         ``confirmed_amount`` é o total que o usuário já confirmou com "sim".
+        ``receipt_reading`` é a leitura bruta do comprovante, guardada junto da
+        extração para comparar depois com o que o usuário confirmou.
         """
         original = original_message or raw_message
         reference = reference_date or today_local()
@@ -623,7 +629,7 @@ class MessageProcessor:
             await audit_service.log_extraction(
                 user_id=user_id,
                 raw_input=original,
-                extracted_payload=intent.model_dump(mode="json"),
+                extracted_payload=self._extraction_payload(intent, receipt_reading),
                 confidence=intent.confidence,
                 status="pending",
                 source_message_id=last_inbound_id,
@@ -645,7 +651,7 @@ class MessageProcessor:
         extraction_id = await audit_service.log_extraction(
             user_id=user_id,
             raw_input=original,
-            extracted_payload=intent.model_dump(mode="json"),
+            extracted_payload=self._extraction_payload(intent, receipt_reading),
             confidence=intent.confidence,
             status="confirmed",
             source_message_id=last_inbound_id,
@@ -697,6 +703,13 @@ class MessageProcessor:
         return text
 
     # Mantido para compatibilidade com chamadores existentes.
+    @staticmethod
+    def _extraction_payload(intent: FinancialIntent, receipt_reading: dict | None) -> dict:
+        payload = intent.model_dump(mode="json")
+        if receipt_reading is not None:
+            payload["receipt"] = receipt_reading
+        return payload
+
     async def _respond(self, phone: str, text: str) -> str:
         return await self.respond(phone, text)
 

@@ -46,6 +46,7 @@ from ..messaging.contracts import (
 from ..observability.logging import log_context
 from ..services.audit_service import audit_service
 from ..services.contact_service import contact_service
+from ..services.identity_service import identity_service
 from ..services.media_resolver import (
     UNSUPPORTED_MEDIA_MESSAGE,
     media_resolver,
@@ -158,6 +159,9 @@ class InboundMessageConsumer:
                 if message.kind == "image"
                 else {}
             )
+        # Quem é o usuário, para saber de que lado do comprovante ele está. Vive
+        # só nesta mensagem: não vai para o job, para o Redis nem para o log.
+        identity = await identity_service.for_user(user_id) if message.kind == "image" else None
         metrics.incr(f"media_{message.kind}")
         resolution = await media_resolver.resolve(
             kind=message.kind,
@@ -165,6 +169,7 @@ class InboundMessageConsumer:
             media_mime=message.media_mime,
             caption=message.caption,
             context=context,
+            identity=identity,
         )
 
         if resolution.fallback_message is not None:
@@ -214,9 +219,11 @@ class InboundMessageConsumer:
             first_received_at=message.received_at,
             last_received_at=message.received_at,
             correlation_id=message.correlation_id,
+            response_prefix=resolution.response_prefix,
             pre_extracted_intent=resolution.intent.model_dump(mode="json"),
             force_confirm=True,
             confirm_question=resolution.confirm_question,
+            receipt_reading=resolution.receipt,
         )
         with log_context(job_id=job.job_id):
             await self._publisher.publish(

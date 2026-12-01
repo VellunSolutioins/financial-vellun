@@ -14,12 +14,12 @@ import logging
 from .audit_service import audit_service
 from .contact_service import contact_service
 from .intent_classifier import intent_classifier
+from .identity_service import identity_service
 from .media_resolver import (
     AUDIO_FALLBACK,
     DOWNLOAD_FALLBACK,
-    IMAGE_FALLBACK,
     UNSUPPORTED_MEDIA_MESSAGE,
-    build_confirmation_question,
+    media_resolver,
 )
 from .message_processor import NOT_LINKED_MESSAGE, message_processor
 from .metrics import metrics
@@ -118,24 +118,26 @@ class MediaProcessor:
             return ""
 
         context = await message_processor._build_context(user_id, contact, phone)
-        intent = await intent_classifier.classify_image(
-            content, item.media_mime or mime, item.caption, context
+        identity = await identity_service.for_user(user_id)
+        resolution = await media_resolver.interpret_image(
+            content, item.media_mime or mime, item.caption, context, identity
         )
+        if resolution.fallback_message is not None or resolution.intent is None:
+            return await message_processor._respond(
+                phone, resolution.fallback_message or UNSUPPORTED_MEDIA_MESSAGE
+            )
 
-        # Sem visão disponível, falha de leitura, ou sem valor → fallback.
-        if intent is None or intent.amount is None:
-            return await message_processor._respond(phone, IMAGE_FALLBACK)
-
-        question = build_confirmation_question(intent)
         return await message_processor.handle_intent(
             phone,
             user_id,
-            intent,
+            resolution.intent,
             item.caption or "comprovante (imagem)",
             last_inbound_id,
+            response_prefix=resolution.response_prefix,
             force_confirm=True,
-            confirm_question=question,
+            confirm_question=resolution.confirm_question,
             contact=contact,
+            receipt_reading=resolution.receipt,
         )
 
     async def _log_inbound(

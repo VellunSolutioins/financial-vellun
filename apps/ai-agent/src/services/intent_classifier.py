@@ -20,6 +20,7 @@ from ..schemas.financial_intent import (
     TargetRef,
     TransactionTypeEnum,
 )
+from ..schemas.receipt_reading import ReceiptReading
 from .clock import today_local
 from .llm.base import LlmProvider
 from .llm.factory import create_llm_provider
@@ -259,6 +260,21 @@ class IntentClassifier:
         except Exception as exc:  # noqa: BLE001 — sem fallback de regras para imagem
             metrics.incr("vision_fail")
             report_failure(logger, "Falha na extração por visão", exc)
+            return None
+
+    async def read_receipt(
+        self, image_bytes: bytes, mime: str, caption: str | None, context: dict | None = None
+    ) -> ReceiptReading | None:
+        """Transcreve o comprovante (plano 021); ``None`` sem visão ou em falha."""
+        if self._provider is None or not self._provider.supports_vision:
+            return None
+        try:
+            reading = await self._provider.read_receipt(image_bytes, mime, caption, context or {})
+            metrics.incr("vision_success")
+            return reading
+        except Exception as exc:  # noqa: BLE001 — sem fallback de regras para imagem
+            metrics.incr("vision_fail")
+            report_failure(logger, "Falha na leitura do comprovante", exc)
             return None
 
     # ── Regras ────────────────────────────────────────────────────────────

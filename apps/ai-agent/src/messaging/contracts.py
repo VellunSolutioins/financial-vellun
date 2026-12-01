@@ -96,6 +96,9 @@ class ProcessingJobV1(_VersionedMessage):
     pre_extracted_intent: dict[str, Any] | None = Field(default=None, alias="preExtractedIntent")
     force_confirm: bool = Field(default=False, alias="forceConfirm")
     confirm_question: str | None = Field(default=None, alias="confirmQuestion")
+    # Leitura bruta do comprovante (plano 021), guardada na extração para
+    # auditoria. Só o que a imagem mostra: a identidade do usuário nunca vem aqui.
+    receipt_reading: dict[str, Any] | None = Field(default=None, alias="receiptReading")
 
     @model_validator(mode="after")
     def _check_content(self) -> ProcessingJobV1:

@@ -86,6 +86,10 @@ class Settings(BaseSettings):
     # Nível de detalhe da imagem na visão: "low" | "high" | "auto". "auto" é o
     # padrão da própria API; mudar altera custo e acerto (scripts/eval_receipts.py).
     openai_vision_detail: str = "auto"
+    # Leitura de comprovantes (plano 021). "structured": o modelo só transcreve
+    # e o código decide o lançamento; "legacy": o modelo decide tudo numa
+    # resposta, como antes. Fica uma release para rollback sem deploy.
+    receipt_reader: str = "structured"  # "structured" | "legacy"
     openai_transcription_model: str = "whisper-1"
     # Extração é leitura, não criação: com o default da API (1.0), duas frases
     # iguais já saíram com interpretações diferentes do parcelamento.

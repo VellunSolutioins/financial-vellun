@@ -32,6 +32,7 @@ class Recorder:
         self.sent: list[str] = []
         self.created: dict[str, dict] = {}
         self.extractions: dict[str, str] = {}
+        self.extraction_payloads: list[dict] = []
         self.extraction_duplicates = 0
         self.llm_calls = 0
         self.linked: list[str | None] = []
@@ -95,6 +96,7 @@ def env(monkeypatch):
 
         async def log_extraction(self, **kwargs):
             rec.calls.append("log_extraction")
+            rec.extraction_payloads.append(kwargs.get("extracted_payload"))
             key = kwargs.get("idempotency_key")
             if key and key in rec.extractions:
                 rec.extraction_duplicates += 1
@@ -469,6 +471,48 @@ async def test_comprovante_usa_intent_pre_extraido_sem_chamar_llm(broker, consum
     assert env.llm_calls == 0
     assert "create" not in env.calls  # pediu confirmação, não criou
     assert env.sent == ["Confirma o lançamento?"]
+
+
+async def test_comprovante_guarda_a_leitura_na_extracao(broker, consumer, env):
+    intent = FinancialIntent(
+        intent=IntentType.create_transaction,
+        transaction_type=TransactionTypeEnum.expense,
+        amount=150.0,
+        confidence=0.9,
+    )
+    reading = {"is_receipt": True, "operation": "pix", "amount": 150.0}
+    job = make_job(
+        "comprovante (imagem)",
+        pre_extracted_intent=intent.model_dump(mode="json"),
+        force_confirm=True,
+        confirm_question="Confirma o lançamento?",
+        receipt_reading=reading,
+    )
+
+    await publish_job(broker, job)
+    await broker.drain()
+
+    assert env.extraction_payloads[-1]["receipt"] == reading
+    assert env.extraction_payloads[-1]["amount"] == 150.0
+
+
+async def test_transferencia_propria_por_comprovante_explica_e_nao_lanca(broker, consumer, env):
+    job = make_job(
+        "comprovante (imagem)",
+        response_prefix="Li o comprovante: é dinheiro entre contas suas.\n",
+        pre_extracted_intent=FinancialIntent(
+            intent=IntentType.unsupported_movement, amount=50.0
+        ).model_dump(mode="json"),
+        force_confirm=True,
+        confirm_question="Confirma?",
+    )
+
+    await publish_job(broker, job)
+    await broker.drain()
+
+    assert "create" not in env.calls
+    assert env.sent[0].startswith("Li o comprovante: é dinheiro entre contas suas.\n")
+    assert "não é receita nem despesa" in env.sent[0]
 
 
 def _broker_message(job: ProcessingJobV1):

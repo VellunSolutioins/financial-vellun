@@ -1,13 +1,20 @@
-"""Avalia a leitura de comprovantes numa coleção rotulada (docs/plans/021, Fase 1).
+"""Avalia a leitura de comprovantes numa coleção rotulada (docs/plans/021).
 
-Roda cada imagem da coleção pelo mesmo caminho da produção (hoje,
-``intent_classifier.classify_image``), compara com o esperado e mostra o placar:
-acerto do resultado, do valor e da data, erros graves, tokens, custo e latência.
-Cada execução fica salva em ``reports/`` dentro da coleção.
+Roda cada imagem da coleção pelo mesmo caminho da produção, compara com o
+esperado e mostra o placar: acerto do resultado, do valor e da data, erros
+graves, tokens, custo e latência. Cada execução fica salva em ``reports/``.
+
+Dois leitores (``--reader``, padrão ``RECEIPT_READER``):
+
+- ``structured`` (Fase 2, o da produção): o modelo só transcreve o comprovante e
+  o ``receipt_interpreter`` decide o lançamento, com a identidade de
+  ``identity.json``;
+- ``legacy``: o modelo decide tudo numa resposta só. É a linha de base.
 
     cd apps/ai-agent
     .venv\\Scripts\\python.exe scripts/eval_receipts.py init     # cria a pasta e os modelos
     .venv\\Scripts\\python.exe scripts/eval_receipts.py run      # roda e mostra o placar
+    .venv\\Scripts\\python.exe scripts/eval_receipts.py run --reader legacy --label baseline
     .venv\\Scripts\\python.exe scripts/eval_receipts.py run --model gpt-4o --detail high
     .venv\\Scripts\\python.exe scripts/eval_receipts.py run --only "nubank-*" --group pix_enviado
 
@@ -18,7 +25,7 @@ Coleção (padrão ``apps/ai-agent/.eval/receipts/``, fora do git — os
 comprovantes têm nome, documento e valores de terceiros)::
 
     context.json        catálogo que vai no prompt (categorias, contas, perfil)
-    identity.json       titular dos comprovantes (nomes e documento); usado na Fase 2
+    identity.json       titular dos comprovantes: {"names": [...], "documents": [...]}
     nubank-pix-1.jpg    a imagem (.jpg, .jpeg, .png ou .webp)
     nubank-pix-1.json   o esperado; ``init`` cria um modelo para cada imagem sem .json
     reports/            um JSON por execução
@@ -32,7 +39,9 @@ Esperado (``<imagem>.json``)::
       "expected": {
         "outcome": "expense",     ver abaixo
         "amount": "150,00",       número ou texto BR; null se não se aplica
-        "date": "2026-11-28"      data do comprovante; null se não se aplica
+        "date": "2026-11-28",     data do comprovante; null se não se aplica
+        "status": "completed",    opcional: completed | scheduled
+        "operation": "pix"        opcional: ver ReceiptOperation
       },
       "notes": ""
     }
@@ -120,7 +129,7 @@ CONTEXT_TEMPLATE = {
     "accounts": ["Nubank", "Itaú", "Nubank (cartão de crédito)"],
 }
 
-IDENTITY_TEMPLATE = {"names": [], "document": ""}
+IDENTITY_TEMPLATE = {"names": [], "documents": []}
 
 
 # ── Rótulos ─────────────────────────────────────────────────────────────────
@@ -213,6 +222,9 @@ def load_items(
                         "outcome": outcome,
                         "amount": parse_amount(expected.get("amount")),
                         "date": expected.get("date"),
+                        # Só a leitura estruturada devolve estes dois.
+                        "status": expected.get("status"),
+                        "operation": expected.get("operation"),
                     },
                 }
             )
@@ -251,8 +263,20 @@ def outcome_of_intent(intent: Any) -> str:
     return "ask_direction"
 
 
-def score(expected: dict, got_outcome: str, got_amount: float | None, got_date: str | None) -> dict:
-    """Compara um caso. ``None`` em ``amount_ok``/``date_ok`` = não se aplica."""
+def score(
+    expected: dict,
+    got_outcome: str,
+    got_amount: float | None,
+    got_date: str | None,
+    reading: dict | None = None,
+    *,
+    structured: bool = False,
+) -> dict:
+    """Compara um caso. ``None`` em ``*_ok`` = não se aplica.
+
+    ``status`` e ``operation`` só são medidos na leitura estruturada
+    (``structured``); sem leitura (falha da API), contam como erro.
+    """
     want = expected["outcome"]
     checks_fields = want not in ("not_receipt",)
     amount_ok = None
@@ -261,6 +285,12 @@ def score(expected: dict, got_outcome: str, got_amount: float | None, got_date: 
     date_ok = None
     if checks_fields and expected.get("date"):
         date_ok = got_date == expected["date"]
+
+    def read_ok(field: str) -> bool | None:
+        if not structured or not expected.get(field):
+            return None
+        return (reading or {}).get(field) == expected[field]
+
     return {
         "outcome_ok": got_outcome == want,
         # Graves: dinheiro no sentido errado, ou lançado quando não devia.
@@ -268,6 +298,8 @@ def score(expected: dict, got_outcome: str, got_amount: float | None, got_date: 
         "false_launch": want in MUST_NOT_LAUNCH and got_outcome in LAUNCHES,
         "amount_ok": amount_ok,
         "date_ok": date_ok,
+        "status_ok": read_ok("status"),
+        "operation_ok": read_ok("operation"),
     }
 
 
@@ -291,6 +323,8 @@ def summarize(results: list[dict], prices: tuple[float, float] | None = None) ->
             "outcome": _rate([r["outcome_ok"] for r in rows]),
             "amount": _rate([r["amount_ok"] for r in rows]),
             "date": _rate([r["date_ok"] for r in rows]),
+            "status": _rate([r.get("status_ok") for r in rows]),
+            "operation": _rate([r.get("operation_ok") for r in rows]),
         }
 
     def grouped(key: str) -> dict:
@@ -353,14 +387,41 @@ def _record_usage(provider: Any) -> None:
     completions.parse = parse
 
 
-async def run_items(items: list[dict], context: dict, concurrency: int) -> list[dict]:
+def load_identity(folder: Path) -> dict:
+    """``identity.json``: ``{"names": [...], "document": "..."}`` (ou ``documents``)."""
+    path = folder / "identity.json"
+    if not path.exists():
+        return {"names": [], "documents": []}
+    data = json.loads(path.read_text("utf-8"))
+    documents = list(data.get("documents") or [])
+    if data.get("document"):
+        documents.append(data["document"])
+    return {"names": list(data.get("names") or []), "documents": documents}
+
+
+async def run_items(
+    items: list[dict],
+    context: dict,
+    concurrency: int,
+    reader: str = "structured",
+    identity: dict | None = None,
+) -> list[dict]:
+    """Roda cada caso pelo leitor escolhido.
+
+    ``structured`` é o da produção (plano 021): o modelo transcreve e o
+    ``receipt_interpreter`` decide, com a identidade de ``identity.json``.
+    ``legacy`` é a leitura antiga, em que o modelo decide tudo: a linha de base.
+    """
     from src.services.intent_classifier import IntentClassifier
     from src.services.llm.openai_provider import OpenAiProvider
+    from src.services.receipt_interpreter import Identity, to_intent
 
     provider = OpenAiProvider()
     _record_usage(provider)
     classifier = IntentClassifier(provider=provider)
     semaphore = asyncio.Semaphore(max(1, concurrency))
+    structured = reader == "structured"
+    who = Identity.from_api(identity)
 
     async def one(item: dict) -> dict:
         async with semaphore:
@@ -369,12 +430,25 @@ async def run_items(items: list[dict], context: dict, concurrency: int) -> list[
             item_context = dict(context)
             if item.get("today"):
                 item_context["today"] = item["today"]
+            content = item["image"].read_bytes()
             started = time.monotonic()
-            intent = await classifier.classify_image(
-                item["image"].read_bytes(), item["mime"], item["caption"], item_context
-            )
+            reading = None
+            if structured:
+                read = await classifier.read_receipt(
+                    content, item["mime"], item["caption"], item_context
+                )
+                reading = read.model_dump(mode="json") if read is not None else None
+                if read is None:
+                    got, intent = "not_receipt", None
+                else:
+                    result = to_intent(read, who, item["caption"], item_context)
+                    got, intent = result.outcome, result.intent
+            else:
+                intent = await classifier.classify_image(
+                    content, item["mime"], item["caption"], item_context
+                )
+                got = outcome_of_intent(intent)
             latency = (time.monotonic() - started) * 1000
-            got = outcome_of_intent(intent)
             amount = intent.amount if intent is not None else None
             date = intent.transaction_date if intent is not None else None
             print(f"  {'✓' if got == item['expected']['outcome'] else '✗'} {item['name']}", flush=True)
@@ -384,11 +458,12 @@ async def run_items(items: list[dict], context: dict, concurrency: int) -> list[
                 "group": item["group"],
                 "expected": item["expected"],
                 "got": {"outcome": got, "amount": amount, "date": date},
-                **score(item["expected"], got, amount, date),
+                **score(item["expected"], got, amount, date, reading, structured=structured),
                 "latency_ms": latency,
                 "prompt_tokens": call.get("prompt_tokens"),
                 "completion_tokens": call.get("completion_tokens"),
                 "error": call.get("error"),
+                "reading": reading,
                 "intent": intent.model_dump(mode="json") if intent is not None else None,
             }
 
@@ -406,11 +481,17 @@ def _pct(pair: tuple[int, int]) -> str:
 def render(summary: dict, results: list[dict], meta: dict) -> str:
     lines = [
         "",
-        f"Modelo {meta['model']} · detalhe {meta['detail']} · {summary['overall']['n']} casos",
+        f"Leitor {meta.get('reader', 'structured')} · modelo {meta['model']} · "
+        f"detalhe {meta['detail']} · {summary['overall']['n']} casos",
         "",
         f"  Resultado certo   {_pct(summary['overall']['outcome'])}",
         f"  Valor certo       {_pct(summary['overall']['amount'])}",
         f"  Data certa        {_pct(summary['overall']['date'])}",
+    ]
+    for label, key in (("Status certo", "status"), ("Operação certa", "operation")):
+        if summary["overall"].get(key, (0, 0))[1]:
+            lines.append(f"  {label.ljust(17)} {_pct(summary['overall'][key])}")
+    lines += [
         f"  Sentido invertido {summary['inverted']}   (despesa ↔ receita; a meta é 0)",
         f"  Lançou indevido   {summary['false_launch']}   (não era comprovante ou era transferência própria)",
         f"  Falhas da API     {summary['errors']}",
@@ -504,9 +585,15 @@ def _cmd_run(folder: Path, args: argparse.Namespace) -> int:
     if args.price_in is not None and args.price_out is not None:
         prices = (args.price_in, args.price_out)
 
-    print(f"Rodando {len(items)} casos com {model} (detalhe {detail})…")
-    results = asyncio.run(run_items(items, context, args.concurrency))
+    reader = args.reader or (settings.receipt_reader or "structured").strip().lower()
+    identity = load_identity(folder)
+    if reader == "structured" and not identity["names"] and not identity["documents"]:
+        print("aviso: identity.json vazio; a leitura vai decidir só pelos rótulos do comprovante.")
+
+    print(f"Rodando {len(items)} casos, leitor {reader}, com {model} (detalhe {detail})…")
+    results = asyncio.run(run_items(items, context, args.concurrency, reader, identity))
     meta = {
+        "reader": reader,
         "model": model,
         "detail": detail,
         "ran_at": datetime.now().isoformat(timespec="seconds"),
@@ -521,7 +608,7 @@ def _cmd_run(folder: Path, args: argparse.Namespace) -> int:
     reports.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     label = f"-{_slug(args.label)}" if args.label else ""
-    report = reports / f"{stamp}-{_slug(model)}-{detail}{label}.json"
+    report = reports / f"{stamp}-{reader}-{_slug(model)}-{detail}{label}.json"
     report.write_text(
         json.dumps({"meta": meta, "summary": summary, "items": results}, ensure_ascii=False, indent=2),
         "utf-8",
@@ -539,6 +626,11 @@ def main(argv: list[str] | None = None) -> int:
 
     run = sub.add_parser("run", help="roda a coleção e mostra o placar")
     run.add_argument("folder", nargs="?", type=Path, default=DEFAULT_COLLECTION)
+    run.add_argument(
+        "--reader",
+        choices=("structured", "legacy"),
+        help="sobrescreve RECEIPT_READER; legacy = linha de base (o modelo decide tudo)",
+    )
     run.add_argument("--model", help="sobrescreve OPENAI_VISION_MODEL")
     run.add_argument("--detail", choices=("low", "high", "auto"), help="sobrescreve OPENAI_VISION_DETAIL")
     run.add_argument("--only", help='filtro no nome do arquivo, ex.: "nubank-*"')
