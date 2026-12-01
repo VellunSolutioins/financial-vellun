@@ -14,10 +14,12 @@ import logging
 from .audit_service import audit_service
 from .contact_service import contact_service
 from .intent_classifier import intent_classifier
+from .feature_flags import feature_flags
 from .identity_service import identity_service
 from .media_resolver import (
     AUDIO_FALLBACK,
     DOWNLOAD_FALLBACK,
+    RECEIPTS_DISABLED_MESSAGE,
     UNSUPPORTED_MEDIA_MESSAGE,
     media_resolver,
 )
@@ -41,6 +43,11 @@ class MediaProcessor:
         if contact is None:
             metrics.incr("not_linked")
             return await message_processor._respond(phone, NOT_LINKED_MESSAGE)
+
+        # Foto só com `whatsapp_receipts` ligada, antes de qualquer custo.
+        if item.kind == "image" and not await feature_flags.is_enabled("whatsapp_receipts"):
+            metrics.incr("receipt_disabled")
+            return await message_processor._respond(phone, RECEIPTS_DISABLED_MESSAGE)
 
         user_id = contact["userId"]
 

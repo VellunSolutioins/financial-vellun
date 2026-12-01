@@ -45,6 +45,7 @@ describe('OpsFeatureFlagsService', () => {
       'whatsapp_summary',
       'whatsapp_payments',
       'whatsapp_edit',
+      'whatsapp_receipts',
     ]);
     expect(list[0]).toMatchObject({
       key: 'agenda',

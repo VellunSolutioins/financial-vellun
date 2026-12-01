@@ -7,7 +7,12 @@
  * união, então esquecer um dos lados não compila.
  */
 export type FeatureKey =
-  'agenda' | 'notes' | 'whatsapp_summary' | 'whatsapp_payments' | 'whatsapp_edit';
+  | 'agenda'
+  | 'notes'
+  | 'whatsapp_summary'
+  | 'whatsapp_payments'
+  | 'whatsapp_edit'
+  | 'whatsapp_receipts';
 
 /** Estado de cada flag como o app recebe de `GET /features`. */
 export type FeatureFlags = Record<FeatureKey, boolean>;

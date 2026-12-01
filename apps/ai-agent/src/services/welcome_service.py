@@ -7,10 +7,19 @@ livre para quem nunca escreveu ao bot nem chegava a ser entregue.
 """
 
 
-def build_welcome_message(name: str | None) -> str:
-    """Monta o texto de boas-vindas, personalizado pelo primeiro nome."""
+def build_welcome_message(name: str | None, receipts: bool = False) -> str:
+    """Monta o texto de boas-vindas, personalizado pelo primeiro nome.
+
+    ``receipts`` é a flag ``whatsapp_receipts``: a foto de comprovante só é
+    citada com ela ligada (plano 021, Fase 0).
+    """
     first_name = (name or "").strip().split(" ")[0] if name else ""
     greeting = f"Olá, {first_name}! 👋" if first_name else "Olá! 👋"
+    media = (
+        "Você também pode enviar um áudio ou a foto de um comprovante que eu entendo. 📸"
+        if receipts
+        else "Você também pode enviar um áudio que eu entendo. 🎙️"
+    )
 
     return (
         f"{greeting} Seu WhatsApp foi verificado e está ligado à sua conta do "
@@ -20,8 +29,7 @@ def build_welcome_message(name: str | None) -> str:
         "• \"gastei 50 no mercado\"\n"
         "• \"recebi 3000 de salário\"\n"
         "• \"paguei 120 de luz ontem\"\n\n"
-        "Você também pode enviar um áudio ou a foto de um comprovante que eu "
-        "entendo. 📸\n\n"
+        f"{media}\n\n"
         "Sempre que precisar, envie \"ajuda\". Pode me contar seu primeiro "
         "lançamento agora mesmo! 🚀"
     )

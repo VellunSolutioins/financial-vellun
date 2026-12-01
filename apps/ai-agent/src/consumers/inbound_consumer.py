@@ -46,8 +46,10 @@ from ..messaging.contracts import (
 from ..observability.logging import log_context
 from ..services.audit_service import audit_service
 from ..services.contact_service import contact_service
+from ..services.feature_flags import feature_flags
 from ..services.identity_service import identity_service
 from ..services.media_resolver import (
+    RECEIPTS_DISABLED_MESSAGE,
     UNSUPPORTED_MEDIA_MESSAGE,
     media_resolver,
     text_too_long_message,
@@ -134,6 +136,13 @@ class InboundMessageConsumer:
         if contact is None:
             metrics.incr("not_linked")
             await message_processor.respond(message.phone, NOT_LINKED_MESSAGE)
+            return
+
+        # Foto de comprovante só com a flag ligada no /ops (plano 021, Fase 0).
+        # Desligada, responde antes de assinatura, limite e download: sem custo.
+        if message.kind == "image" and not await feature_flags.is_enabled("whatsapp_receipts"):
+            metrics.incr("receipt_disabled")
+            await message_processor.respond(message.phone, RECEIPTS_DISABLED_MESSAGE)
             return
 
         user_id = contact["userId"]

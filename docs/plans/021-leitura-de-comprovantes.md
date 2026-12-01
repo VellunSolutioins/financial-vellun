@@ -45,8 +45,8 @@ Não haverá treino nem fine-tuning de modelo. O "ensino" é feito com vocabulá
 
 ## Decisões (para o Bruno)
 
-1. **Flag do recurso.** Recomendado: uma flag `whatsapp_receipts`, que nasce desligada e controla a foto inteira (processamento e menção na ajuda). Desligada, a foto recebe uma resposta pedindo para digitar o lançamento, **antes** do download. Assim não há custo.
-2. **Foto com outra confirmação aberta.** Recomendado: (a) avisar que a pendência anterior foi deixada de lado, igual ao texto. Alternativa: (b) uma fila de comprovantes que confirma um de cada vez. Ela resolve o caso "mandei 3 fotos", mas exige estado novo, então fica fora deste plano.
+1. **Flag do recurso.** ✅ **Adotada a recomendação na Fase 0 (2026-12-01).** Uma flag `whatsapp_receipts`, que nasce desligada e controla a foto inteira (processamento e menção na ajuda). Desligada, a foto recebe uma resposta pedindo para digitar o lançamento, **antes** do download. Assim não há custo.
+2. **Foto com outra confirmação aberta.** ✅ **Adotada a recomendação (a) na Fase 0 (2026-12-01):** avisar que a pendência anterior foi deixada de lado, igual ao texto. Alternativa: (b) uma fila de comprovantes que confirma um de cada vez. Ela resolve o caso "mandei 3 fotos", mas exige estado novo, então fica fora deste plano.
 3. **Agendamento** ("Pix agendado", "pagamento agendado para 05/12"). ✅ **Decidido (2026-11-30):** lançar com a **data agendada**. A API já deixa em aberto o lançamento único em conta com data futura ([transaction_creator.py](../../apps/ai-agent/src/services/transaction_creator.py), `_is_future`), como faz com "boleto de 300 vence sexta". Assim ele aparece em "a pagar" e recebe baixa quando o dinheiro sair. Na coleção, um agendamento é rotulado pelo sentido (`expense` ou `income`), com `date` = data agendada.
 4. **Sentido que não dá para saber** (o usuário não aparece em nenhum dos lados e o comprovante não diz "enviado" nem "recebido"). ✅ **Adotada a recomendação na Fase 2 (2026-12-01):** o agente pergunta em vez de supor despesa. Na Fase 2 a pergunta ainda vem depois do "sim" ("É uma receita ou uma despesa?"); a Fase 3 deixa ela clara logo na primeira mensagem.
 5. **Comprovante repetido.** Recomendado: avisar e perguntar ("Esse comprovante já foi lançado em 12/11. Lançar de novo?"). Alternativa: recusar direto.
@@ -55,6 +55,14 @@ Não haverá treino nem fine-tuning de modelo. O "ensino" é feito com vocabulá
 ---
 
 ## Fase 0 — Preparar a liberação (PR pequena, sem mudar a leitura)
+
+✅ **Implementada (2026-12-01)**, depois da Fase 2. Falta só a configuração do Railway, que é manual. Além do planejado:
+
+- Com a flag desligada, a mensagem de boas-vindas (depois da verificação do número) também deixa de citar a foto.
+- A resposta para mídia não suportada (vídeo, documento, figurinha) deixou de prometer "foto de comprovante": agora pede texto ou áudio, o que vale com a flag ligada ou desligada.
+- A foto no meio de uma **ação** pendente (baixa, fatura, correção) usa o aviso genérico ("Deixei de lado o que estava esperando sua resposta.").
+- Métricas novas: `receipt_disabled` e `pending_replaced_by_receipt`.
+- **Fora do agente:** a landing page (`components/marketing/chat-flow`) mostra o envio de comprovante ("Encaminhe o comprovante para o Zeloo…") e não depende da flag. Decidir se ela espera a liberação.
 
 ### Configuração (Railway, sem código)
 

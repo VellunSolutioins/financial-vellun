@@ -473,6 +473,37 @@ async def test_comprovante_usa_intent_pre_extraido_sem_chamar_llm(broker, consum
     assert env.sent == ["Confirma o lançamento?"]
 
 
+async def test_segunda_foto_avisa_que_a_primeira_ficou_de_lado(broker, consumer, env):
+    """Duas fotos seguidas: antes a segunda substituía a confirmação da
+    primeira sem avisar, e o "sim" confirmava só a última (plano 021, Fase 0)."""
+
+    def receipt_job(source: str, amount: float, description: str) -> ProcessingJobV1:
+        intent = FinancialIntent(
+            intent=IntentType.create_transaction,
+            transaction_type=TransactionTypeEnum.expense,
+            amount=amount,
+            description=description,
+            confidence=0.9,
+        )
+        return make_job(
+            "comprovante (imagem)",
+            source_message_ids=[source],
+            pre_extracted_intent=intent.model_dump(mode="json"),
+            force_confirm=True,
+            confirm_question=f"Confirma {description}?",
+        )
+
+    await publish_job(broker, receipt_job("ai-1", 150.0, "Mercado"))
+    await broker.drain()
+    await publish_job(broker, receipt_job("ai-2", 80.0, "Farmácia"))
+    await broker.drain()
+
+    assert env.sent[0] == "Confirma Mercado?"
+    assert env.sent[1].startswith("Deixei de lado o lançamento anterior de R$ 150,00 (Mercado)")
+    assert env.sent[1].endswith("Confirma Farmácia?")
+    assert "create" not in env.calls
+
+
 async def test_comprovante_guarda_a_leitura_na_extracao(broker, consumer, env):
     intent = FinancialIntent(
         intent=IntentType.create_transaction,

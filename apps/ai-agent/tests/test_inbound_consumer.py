@@ -258,7 +258,7 @@ async def test_audio_e_transcrito_no_consumer_e_entra_no_agrupamento(
 
 
 async def test_comprovante_publica_job_proprio_com_intent_e_confirmacao(
-    broker, consumer, group_store, audit, replies, identity, monkeypatch
+    broker, consumer, group_store, audit, replies, identity, receipts_on, monkeypatch
 ):
     import src.consumers.inbound_consumer as module
     from src.schemas.financial_intent import FinancialIntent, IntentType, TransactionTypeEnum
@@ -328,7 +328,7 @@ async def test_comprovante_publica_job_proprio_com_intent_e_confirmacao(
 
 
 async def test_midia_ilegivel_responde_fallback_e_nao_agrupa(
-    broker, consumer, group_store, audit, replies, monkeypatch
+    broker, consumer, group_store, audit, replies, receipts_on, monkeypatch
 ):
     import src.consumers.inbound_consumer as module
 
@@ -420,3 +420,40 @@ async def test_texto_longo_demais_responde_com_o_limite(
     assert "2000 caracteres" in texto
     assert await group_store.peek("+5541999999999") == []
     assert broker.published[ROUTE_PROCESSING] == []
+
+
+async def test_foto_com_a_flag_desligada_responde_sem_baixar_nem_cobrar(
+    broker, consumer, group_store, audit, replies, identity, monkeypatch
+):
+    """`whatsapp_receipts` desligada (padrão): nada de assinatura, limite,
+    download ou visão — só o pedido para digitar o lançamento."""
+    import src.consumers.inbound_consumer as module
+    from src.services.media_resolver import RECEIPTS_DISABLED_MESSAGE
+
+    called: list[str] = []
+
+    async def fake_find(phone):
+        return {"userId": "u1"}
+
+    async def fake_evaluate(user_id):
+        called.append("subscription")
+        return True, None
+
+    async def fake_resolve(**kwargs):
+        called.append("resolve")
+        return MediaResolution(fallback_message=IMAGE_FALLBACK)
+
+    monkeypatch.setattr(module, "contact_service", _obj(find_by_phone=fake_find))
+    monkeypatch.setattr(module, "subscription_gate", _obj(evaluate=fake_evaluate))
+    monkeypatch.setattr(module, "media_resolver", _obj(resolve=fake_resolve))
+
+    await publish(
+        broker,
+        InboundMessageV1(phone="+5541999999999", kind="image", media_id="m1"),
+    )
+    await broker.drain()
+
+    assert replies == [("+5541999999999", RECEIPTS_DISABLED_MESSAGE)]
+    assert called == []
+    assert identity == []
+    assert broker.published.get(ROUTE_PROCESSING, []) == []

@@ -18,6 +18,7 @@ export const FEATURE_ROUTES: Record<FeatureKey, string[]> = {
   whatsapp_summary: [],
   whatsapp_payments: [],
   whatsapp_edit: [],
+  whatsapp_receipts: [],
 };
 
 /** Funcionalidade dona da rota, ou `null` para rotas essenciais (sempre disponíveis). */
