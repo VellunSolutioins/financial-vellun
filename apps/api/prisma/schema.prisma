@@ -1040,6 +1040,48 @@ model OpsFailedMessage {
   @@map("ops_failed_messages")
 }
 
+/// Evento da conta do WhatsApp Business que não é mensagem, recebido pelo
+/// webhook da Meta: decisão do nome de exibição (`phone_number_name_update`, com
+/// o motivo da rejeição — que o painel da Meta não mostra), mudança de qualidade
+/// do número, alterações da conta etc.
+///
+/// Chega pelo consumer `whatsapp.account_events.v1` do agente. Os campos de
+/// destaque (`decision`, `requestedName`, `rejectionReason`) são extraídos do
+/// `value` na gravação para a lista não precisar abrir o JSON; o `value`
+/// continua íntegro porque cada `field` tem formato próprio.
+///
+/// Só dados da conta da empresa — nenhum dado de usuário final — então a leitura
+/// não passa por mascaramento.
+model OpsWhatsappAccountEvent {
+  id String @id @default(uuid())
+
+  /// Gerado pelo webhook do agente. Chave de idempotência: uma reentrega do
+  /// broker não vira uma segunda linha.
+  eventId String @unique @map("event_id")
+
+  /// `changes[].field` da Meta, ex.: `phone_number_name_update`.
+  field  String
+  /// `entry[].id` — a conta do WhatsApp Business que gerou o evento.
+  wabaId String? @map("waba_id")
+
+  /// Número da empresa (`display_phone_number`), quando o evento traz.
+  phoneNumber     String? @map("phone_number")
+  decision        String?
+  requestedName   String? @map("requested_name")
+  rejectionReason String? @map("rejection_reason")
+
+  value Json
+
+  correlationId String?  @map("correlation_id")
+  /// Quando o webhook recebeu o evento.
+  receivedAt    DateTime @map("received_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([receivedAt])
+  @@index([field, receivedAt])
+  @@map("ops_whatsapp_account_events")
+}
+
 enum RecurrenceType {
   avulso
   fixo

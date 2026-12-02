@@ -61,6 +61,12 @@ KNOWN_COUNTERS = (
     "webhook_text_too_long",
     "webhook_invalid_item",
     "webhook_account_event",
+    # Eventos da conta (decisão do nome de exibição etc.) → painel de operações
+    "account_event_published",
+    "account_event_recorded",
+    "account_event_duplicated",
+    "account_event_record_failed",
+    "account_event_invalid",
     "publish_confirmed",
     "publish_failed",
     # Consumo de entrada

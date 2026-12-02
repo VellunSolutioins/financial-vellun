@@ -67,14 +67,27 @@ def parse_inbound(raw_body: bytes) -> list[InboundMessage]:
     return []
 
 
-def extract_account_events(raw_body: bytes) -> list[tuple[str, dict]]:
+@dataclass
+class AccountEvent:
+    """Evento da conta (fora de ``messages``), como veio da Meta.
+
+    ``waba_id`` é o ``entry.id`` — a conta do WhatsApp Business que gerou o
+    evento. ``value`` segue íntegro: cada ``field`` tem formato próprio e quem
+    interpreta é a API, que grava o evento.
+    """
+
+    field: str
+    value: dict
+    waba_id: str | None = None
+
+
+def extract_account_events(raw_body: bytes) -> list[AccountEvent]:
     """Eventos da conta que não são mensagens, como ``phone_number_name_update``.
 
     O ``parse_inbound`` só lê ``value.messages``: o resto (decisão do nome de
     exibição, mudança de qualidade do número etc.) virava ``ignored`` sem
-    registro. Devolve ``(field, value)`` de cada ``change`` fora de
-    ``messages`` para o webhook poder logar — o motivo de rejeição do nome de
-    exibição só chega por aqui.
+    registro. Devolve cada ``change`` fora de ``messages`` para o webhook logar e
+    publicar — o motivo de rejeição do nome de exibição só chega por aqui.
     """
     try:
         data = json.loads(raw_body)
@@ -83,17 +96,24 @@ def extract_account_events(raw_body: bytes) -> list[tuple[str, dict]]:
     if not isinstance(data, dict):
         return []
 
-    events: list[tuple[str, dict]] = []
+    events: list[AccountEvent] = []
     for entry in data.get("entry") or []:
         if not isinstance(entry, dict):
             continue
+        waba_id = entry.get("id")
         for change in entry.get("changes") or []:
             if not isinstance(change, dict):
                 continue
             field = change.get("field")
             if isinstance(field, str) and field and field != "messages":
                 value = change.get("value")
-                events.append((field, value if isinstance(value, dict) else {}))
+                events.append(
+                    AccountEvent(
+                        field=field,
+                        value=value if isinstance(value, dict) else {},
+                        waba_id=str(waba_id) if waba_id else None,
+                    )
+                )
     return events
 
 

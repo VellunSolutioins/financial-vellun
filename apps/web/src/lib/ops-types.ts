@@ -279,3 +279,50 @@ export const auditTargetLabels: Record<string, string> = {
   plan: 'Plano',
   subscription_exemption: 'Isenção de assinatura',
 };
+
+/** Evento da conta do WhatsApp Business, como `GET /ops/whatsapp-events` devolve. */
+export interface WhatsappAccountEvent {
+  id: string;
+  field: string;
+  wabaId: string | null;
+  phoneNumber: string | null;
+  decision: string | null;
+  requestedName: string | null;
+  rejectionReason: string | null;
+  value: unknown;
+  correlationId: string | null;
+  receivedAt: string;
+}
+
+export const whatsappEventFieldLabels: Record<string, string> = {
+  phone_number_name_update: 'Nome de exibição',
+  phone_number_quality_update: 'Qualidade do número',
+  account_update: 'Conta atualizada',
+  account_review_update: 'Revisão da conta',
+  account_alerts: 'Alerta da conta',
+  business_capability_update: 'Limites da conta',
+  message_template_status_update: 'Status de template',
+};
+
+export const whatsappDecisionLabels: Record<string, string> = {
+  APPROVED: 'Aprovado',
+  REJECTED: 'Rejeitado',
+  DEFERRED: 'Adiado',
+  PENDING: 'Em análise',
+};
+
+/**
+ * O que cada motivo de rejeição do nome de exibição quer dizer.
+ *
+ * Os códigos vêm da documentação do webhook `phone_number_name_update`; o
+ * painel da Meta não mostra nem o código. Código desconhecido aparece cru.
+ */
+export const whatsappRejectionReasonLabels: Record<string, string> = {
+  NAME_NOT_CONSISTENT:
+    'O nome não bate com a marca da empresa (site, documentos, materiais). Mostre o nome exatamente igual no site.',
+  NAME_FORMAT_UNACCEPTABLE:
+    'Formato não aceito: símbolos, emojis, maiúsculas fora da marca ou formato de site/e-mail.',
+  NAME_INDIVIDUAL_ISSUE: 'O nome parece ser de uma pessoa, não de uma empresa.',
+  NAME_EMPLOYEE_ISSUE: 'O nome inclui o nome ou identificação de um funcionário.',
+  NAME_ENDCLIENT_NOTRELATED: 'O nome é de outra empresa, sem relação comprovada com a sua.',
+};

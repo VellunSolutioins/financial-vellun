@@ -136,12 +136,16 @@ class Settings(BaseSettings):
     rabbitmq_inbound_queue: str = "whatsapp.inbound.v1"
     rabbitmq_processing_queue: str = "whatsapp.processing.v1"
     rabbitmq_outbound_queue: str = "whatsapp.outbound.v1"
+    # Eventos da conta (decisão do nome de exibição, qualidade do número...) a
+    # caminho do painel de operações. Volume baixíssimo.
+    rabbitmq_account_events_queue: str = "whatsapp.account_events.v1"
     rabbitmq_prefetch: int = 10
     inbound_consumer_concurrency: int = 5
     processing_consumer_concurrency: int = 3
     # Entregas simultâneas ao WhatsApp. Precisa caber no rate limit da Meta:
     # `réplicas do worker × esta concorrência` é o número de chamadas em voo.
     outbound_consumer_concurrency: int = 3
+    account_events_consumer_concurrency: int = 1
     # "queue" = a resposta é publicada em `whatsapp.outbound.v1` e entregue por
     # um consumer próprio (P3); "direct" = entrega no próprio caminho que a
     # calculou, como antes. O padrão é a fila; `direct` fica como rollback sem

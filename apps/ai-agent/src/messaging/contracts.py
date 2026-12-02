@@ -146,6 +146,25 @@ class OutboundMessageV1(_VersionedMessage):
     created_at: datetime = Field(default_factory=utcnow, alias="createdAt")
 
 
+class WhatsappAccountEventV1(_VersionedMessage):
+    """Evento da conta do WhatsApp Business que não é mensagem.
+
+    Ex.: ``phone_number_name_update`` (decisão do nome de exibição, com o motivo
+    da rejeição), ``phone_number_quality_update``, ``account_update``. Vai para o
+    painel de operações via API; o webhook só publica.
+
+    ``eventId`` nasce no webhook e é a chave de idempotência na gravação: uma
+    reentrega do broker não vira uma segunda linha no painel.
+    """
+
+    event_id: str = Field(default_factory=new_id, alias="eventId")
+    field: str = Field(min_length=1, max_length=100)
+    waba_id: str | None = Field(default=None, alias="wabaId", max_length=64)
+    value: dict[str, Any] = Field(default_factory=dict)
+    received_at: datetime = Field(default_factory=utcnow, alias="receivedAt")
+    correlation_id: str = Field(default_factory=new_id, alias="correlationId")
+
+
 class DlqEnvelopeV1(_VersionedMessage):
     """Envelope gravado na DLQ, com o necessário para diagnóstico e reprocesso."""
 

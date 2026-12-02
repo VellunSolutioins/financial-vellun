@@ -12,6 +12,7 @@ const navItems = [
   { href: '/ops', label: 'Resumo' },
   { href: '/ops/falhas', label: 'Falhas' },
   { href: '/ops/pagamentos', label: 'Pagamentos' },
+  { href: '/ops/whatsapp', label: 'WhatsApp' },
   { href: '/ops/auditoria', label: 'Auditoria' },
   { href: '/ops/funcionalidades', label: 'Funcionalidades' },
   { href: '/ops/planos', label: 'Planos' },

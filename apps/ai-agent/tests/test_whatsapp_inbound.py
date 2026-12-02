@@ -200,8 +200,10 @@ def test_account_event_name_update_is_extracted_and_not_a_message():
     }
     body = _body(payload)
     assert parse_inbound(body) == []
-    events = extract_account_events(body)
-    assert events == [("phone_number_name_update", payload["entry"][0]["changes"][0]["value"])]
+    [event] = extract_account_events(body)
+    assert event.field == "phone_number_name_update"
+    assert event.value == payload["entry"][0]["changes"][0]["value"]
+    assert event.waba_id == "123"
 
 
 def test_account_events_skip_messages_and_bad_input():
