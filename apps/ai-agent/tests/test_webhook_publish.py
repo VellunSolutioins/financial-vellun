@@ -182,6 +182,42 @@ def test_evento_de_status_nao_cria_job(client, broker):
     assert broker.published["processing"] == []
 
 
+def test_evento_de_nome_de_exibicao_e_logado_e_nao_cria_job(client, broker, caplog):
+    # O painel da Meta não mostra o motivo da rejeição do nome de exibição; só o
+    # webhook. Antes o evento virava `ignored` sem registro e o motivo se perdia.
+    payload = {
+        "object": "whatsapp_business_account",
+        "entry": [
+            {
+                "changes": [
+                    {
+                        "field": "phone_number_name_update",
+                        "value": {
+                            "display_phone_number": "5519989508042",
+                            "decision": "REJECTED",
+                            "requested_verified_name": "Zeloo",
+                            "rejection_reason": "NAME_NOT_CONSISTENT",
+                        },
+                    }
+                ]
+            }
+        ],
+    }
+
+    with caplog.at_level("WARNING", logger="src.routers.webhook"):
+        response = client.post("/webhook/whatsapp", json=payload)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ignored"}
+    assert broker.published["inbound"] == []
+    logged = [
+        r.getMessage() for r in caplog.records if "Evento da conta WhatsApp" in r.getMessage()
+    ]
+    assert len(logged) == 1
+    assert "phone_number_name_update" in logged[0]
+    assert "NAME_NOT_CONSISTENT" in logged[0]
+
+
 def test_mensagem_longa_demais_vai_como_nao_suportada_e_sem_o_texto(client, broker, monkeypatch):
     # Antes era descartada em silêncio: o usuário ficava sem resposta. Agora segue
     # para o consumer responder — mas sem carregar o texto que nunca será lido.

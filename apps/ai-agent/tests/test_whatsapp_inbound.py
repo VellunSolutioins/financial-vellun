@@ -2,7 +2,7 @@
 
 import json
 
-from src.services.whatsapp_inbound import parse_inbound
+from src.services.whatsapp_inbound import extract_account_events, parse_inbound
 
 
 def _body(payload: dict) -> bytes:
@@ -176,3 +176,39 @@ def test_meta_non_text_message_is_ignored():
 
 def test_invalid_body_returns_empty():
     assert parse_inbound(b"not json") == []
+
+
+def test_account_event_name_update_is_extracted_and_not_a_message():
+    payload = {
+        "object": "whatsapp_business_account",
+        "entry": [
+            {
+                "id": "123",
+                "changes": [
+                    {
+                        "field": "phone_number_name_update",
+                        "value": {
+                            "display_phone_number": "5519989508042",
+                            "decision": "REJECTED",
+                            "requested_verified_name": "Zeloo",
+                            "rejection_reason": "NAME_NOT_CONSISTENT",
+                        },
+                    }
+                ],
+            }
+        ],
+    }
+    body = _body(payload)
+    assert parse_inbound(body) == []
+    events = extract_account_events(body)
+    assert events == [("phone_number_name_update", payload["entry"][0]["changes"][0]["value"])]
+
+
+def test_account_events_skip_messages_and_bad_input():
+    payload = {
+        "object": "whatsapp_business_account",
+        "entry": [{"changes": [{"field": "messages", "value": {"statuses": []}}, "x"]}, "y"],
+    }
+    assert extract_account_events(_body(payload)) == []
+    assert extract_account_events(b"not json") == []
+    assert extract_account_events(b"[]") == []
