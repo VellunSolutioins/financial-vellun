@@ -21,6 +21,7 @@ import logging
 from .config import settings
 from .grouping import GroupFlusherWorker, get_group_store
 from .messaging.base import (
+    ROUTE_ACCOUNT_EVENTS,
     ROUTE_INBOUND,
     ROUTE_OUTBOUND,
     ROUTE_PROCESSING,
@@ -65,6 +66,7 @@ class Pipeline:
         assert self.publisher is not None
 
         from .consumers import (
+            AccountEventMessageConsumer,
             InboundMessageConsumer,
             MessageProcessingConsumer,
             OutboundMessageConsumer,
@@ -89,6 +91,16 @@ class Pipeline:
         outbound_consumer = create_consumer(settings.rabbitmq_outbound_queue, ROUTE_OUTBOUND)
         await outbound_consumer.start(outbound.handle)
         self._broker_consumers.append(outbound_consumer)
+
+        # Eventos da conta (ex.: decisão do nome de exibição) para o painel de
+        # operações. A DLQ desta fila não entra no catálogo de falhas: o
+        # catálogo grava pela mesma API que este consumer não alcançou.
+        account_events = AccountEventMessageConsumer()
+        account_events_consumer = create_consumer(
+            settings.rabbitmq_account_events_queue, ROUTE_ACCOUNT_EVENTS
+        )
+        await account_events_consumer.start(account_events.handle)
+        self._broker_consumers.append(account_events_consumer)
 
         self.flusher = GroupFlusherWorker(get_group_store(), self.publisher)
         self.flusher.start()

@@ -34,6 +34,9 @@ import { OpsPaymentsController } from './payments/ops-payments.controller';
 import { OpsPaymentsQueryService } from './payments/ops-payments-query.service';
 import { OpsPlansController } from './plans/ops-plans.controller';
 import { OpsPlansService } from './plans/ops-plans.service';
+import { OpsWhatsappEventsController } from './whatsapp-events/ops-whatsapp-events.controller';
+import { OpsWhatsappEventsInternalController } from './whatsapp-events/ops-whatsapp-events-internal.controller';
+import { OpsWhatsappEventsService } from './whatsapp-events/ops-whatsapp-events.service';
 
 /**
  * Área de operações: identidade própria (GitHub OAuth + organização), papéis e
@@ -60,6 +63,8 @@ import { OpsPlansService } from './plans/ops-plans.service';
     OpsFeatureFlagsController,
     OpsPlansController,
     OpsExemptionsController,
+    OpsWhatsappEventsController,
+    OpsWhatsappEventsInternalController,
   ],
   providers: [
     OpsAuthService,
@@ -83,6 +88,7 @@ import { OpsPlansService } from './plans/ops-plans.service';
     OpsFeatureFlagsService,
     OpsPlansService,
     OpsExemptionsService,
+    OpsWhatsappEventsService,
   ],
   exports: [
     OpsAuditService,
