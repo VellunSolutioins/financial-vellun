@@ -62,6 +62,7 @@ _ROTAS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^/internal/transactions/from-ai$"), "transactions_from_ai"),
     (re.compile(r"^/internal/ai-events$"), "ai_events"),
     (re.compile(r"^/internal/ops/failed-messages$"), "ops_failed_messages"),
+    (re.compile(r"^/internal/ops/whatsapp-account-events$"), "ops_whatsapp_account_events"),
 )
 
 

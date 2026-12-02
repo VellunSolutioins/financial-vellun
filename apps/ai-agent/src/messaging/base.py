@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 ROUTE_INBOUND = "inbound"
 ROUTE_PROCESSING = "processing"
 ROUTE_OUTBOUND = "outbound"
+ROUTE_ACCOUNT_EVENTS = "account_events"
 
 #: Header que carrega o número da tentativa entre republicações.
 HEADER_ATTEMPT = "x-attempt"

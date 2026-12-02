@@ -24,7 +24,7 @@ from src.bootstrap import pipeline
 from src.config import settings
 from src.main import app
 from src.messaging.base import PublishError
-from src.messaging.contracts import InboundMessageV1
+from src.messaging.contracts import InboundMessageV1, WhatsappAccountEventV1
 
 SIMPLE_PAYLOAD = {
     "phone": "+5541999999999",
@@ -182,40 +182,92 @@ def test_evento_de_status_nao_cria_job(client, broker):
     assert broker.published["processing"] == []
 
 
-def test_evento_de_nome_de_exibicao_e_logado_e_nao_cria_job(client, broker, caplog):
+NAME_UPDATE_PAYLOAD = {
+    "object": "whatsapp_business_account",
+    "entry": [
+        {
+            "id": "waba-1",
+            "changes": [
+                {
+                    "field": "phone_number_name_update",
+                    "value": {
+                        "display_phone_number": "5519989508042",
+                        "decision": "REJECTED",
+                        "requested_verified_name": "Zeloo",
+                        "rejection_reason": "NAME_NOT_CONSISTENT",
+                    },
+                }
+            ],
+        }
+    ],
+}
+
+
+def test_evento_de_nome_de_exibicao_e_publicado_e_logado(client, broker, caplog):
     # O painel da Meta não mostra o motivo da rejeição do nome de exibição; só o
     # webhook. Antes o evento virava `ignored` sem registro e o motivo se perdia.
-    payload = {
-        "object": "whatsapp_business_account",
-        "entry": [
-            {
-                "changes": [
-                    {
-                        "field": "phone_number_name_update",
-                        "value": {
-                            "display_phone_number": "5519989508042",
-                            "decision": "REJECTED",
-                            "requested_verified_name": "Zeloo",
-                            "rejection_reason": "NAME_NOT_CONSISTENT",
-                        },
-                    }
-                ]
-            }
-        ],
-    }
-
     with caplog.at_level("WARNING", logger="src.routers.webhook"):
-        response = client.post("/webhook/whatsapp", json=payload)
+        response = client.post("/webhook/whatsapp", json=NAME_UPDATE_PAYLOAD)
 
-    assert response.status_code == 200
-    assert response.json() == {"status": "ignored"}
+    assert response.status_code == 202
+    assert response.json() == {"status": "accepted", "published": 0, "accountEvents": 1}
     assert broker.published["inbound"] == []
+
+    [publicado] = broker.published["account_events"]
+    evento = WhatsappAccountEventV1.model_validate_json(publicado.body)
+    assert evento.field == "phone_number_name_update"
+    assert evento.waba_id == "waba-1"
+    assert evento.value["rejection_reason"] == "NAME_NOT_CONSISTENT"
+
     logged = [
         r.getMessage() for r in caplog.records if "Evento da conta WhatsApp" in r.getMessage()
     ]
     assert len(logged) == 1
-    assert "phone_number_name_update" in logged[0]
     assert "NAME_NOT_CONSISTENT" in logged[0]
+
+
+def test_evento_da_conta_sem_broker_devolve_503_para_a_meta_reenviar(client, broker):
+    broker.fail_publish = ConnectionError("broker fora")
+
+    response = client.post("/webhook/whatsapp", json=NAME_UPDATE_PAYLOAD)
+
+    assert response.status_code == 503
+
+
+def test_evento_da_conta_e_mensagem_no_mesmo_corpo_publicam_os_dois(client, broker):
+    payload = meta_payload(text_message("wamid.1", "gastei 10"))
+    payload["entry"].append(NAME_UPDATE_PAYLOAD["entry"][0])
+
+    response = client.post("/webhook/whatsapp", json=payload)
+
+    assert response.status_code == 202
+    assert len(published(broker)) == 1
+    assert len(broker.published["account_events"]) == 1
+
+
+def test_evento_da_conta_que_nunca_valida_nao_vira_500(client, broker):
+    payload = {
+        "object": "whatsapp_business_account",
+        "entry": [{"changes": [{"field": "x" * 300, "value": {}}]}],
+    }
+
+    response = client.post("/webhook/whatsapp", json=payload)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ignored"}
+    assert broker.published["account_events"] == []
+
+
+def test_evento_da_conta_no_modo_legado_so_e_logado(client, broker, monkeypatch, caplog):
+    monkeypatch.setattr(settings, "message_pipeline", "legacy")
+
+    with caplog.at_level("WARNING", logger="src.routers.webhook"):
+        response = client.post("/webhook/whatsapp", json=NAME_UPDATE_PAYLOAD)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ignored"}
+    assert broker.published["account_events"] == []
+    assert any("Evento da conta WhatsApp" in r.getMessage() for r in caplog.records)
 
 
 def test_mensagem_longa_demais_vai_como_nao_suportada_e_sem_o_texto(client, broker, monkeypatch):

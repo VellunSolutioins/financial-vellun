@@ -26,12 +26,22 @@ from pydantic import ValidationError
 
 from ..bootstrap import pipeline
 from ..config import settings
-from ..messaging.base import ROUTE_INBOUND, PublishError
-from ..messaging.contracts import RAW_TYPE_TEXT_TOO_LONG, InboundMessageV1, new_id
+from ..messaging.base import ROUTE_ACCOUNT_EVENTS, ROUTE_INBOUND, PublishError
+from ..messaging.contracts import (
+    RAW_TYPE_TEXT_TOO_LONG,
+    InboundMessageV1,
+    WhatsappAccountEventV1,
+    new_id,
+)
 from ..observability.logging import current_context, log_context, safe_phone
 from ..services.metrics import metrics
 from ..services.phone import normalize_phone
-from ..services.whatsapp_inbound import InboundMessage, extract_account_events, parse_inbound
+from ..services.whatsapp_inbound import (
+    AccountEvent,
+    InboundMessage,
+    extract_account_events,
+    parse_inbound,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -150,20 +160,71 @@ def _too_long_contract(item: InboundMessage, correlation_id: str) -> InboundMess
     )
 
 
-def _log_account_events(raw_body: bytes) -> None:
+def _log_account_events(events: list[AccountEvent]) -> None:
     """Registra eventos da conta que não são mensagens (ex.: decisão do nome).
 
     Ex.: ``phone_number_name_update`` traz ``decision`` e ``rejection_reason``
     — o painel da Meta não mostra o motivo de rejeição; só o webhook. O
     ``value`` desses eventos traz dados do número da empresa, não de usuários.
+    O log continua mesmo com a gravação no painel: é o rastro que sobra se a
+    fila ou a API estiverem fora.
     """
-    for field, value in extract_account_events(raw_body):
+    for event in events:
         metrics.incr("webhook_account_event")
         logger.warning(
             "Evento da conta WhatsApp: field=%s value=%s",
-            field,
-            json.dumps(value, ensure_ascii=False),
+            event.field,
+            json.dumps(event.value, ensure_ascii=False),
         )
+
+
+async def _publish_account_events(events: list[AccountEvent], correlation_id: str) -> int:
+    """Publica os eventos da conta para o painel de operações.
+
+    Levanta ``HTTPException(503)`` se não conseguir: a Meta reenvia, e um evento
+    raro como a decisão do nome de exibição não pode sumir por uma falha do
+    broker. Se o mesmo corpo trouxer mensagens, a reentrega é segura — o
+    consumer de entrada já deduplica pelo id do provedor.
+    """
+    contratos: list[WhatsappAccountEventV1] = []
+    for event in events:
+        try:
+            contratos.append(
+                WhatsappAccountEventV1(
+                    field=event.field,
+                    waba_id=event.waba_id,
+                    value=event.value,
+                    correlation_id=correlation_id,
+                )
+            )
+        except ValidationError as exc:
+            # Nunca vai validar (ex.: `field` fora do tamanho). Subir viraria 500
+            # e a Meta reenviaria o corpo para sempre; o log acima já registrou.
+            metrics.incr("webhook_invalid_item")
+            logger.warning(
+                "Evento da conta descartado por contrato inválido (%d erro(s))",
+                exc.error_count(),
+            )
+    if not contratos:
+        return 0
+
+    with log_context(correlation_id=correlation_id):
+        try:
+            publisher = pipeline.require_publisher()
+            await publisher.publish_many(
+                ROUTE_ACCOUNT_EVENTS, contratos, correlation_id=correlation_id
+            )
+        except (PublishError, RuntimeError) as exc:
+            metrics.incr("publish_failed")
+            logger.error("Não foi possível publicar o evento da conta: %s", type(exc).__name__)
+            raise HTTPException(
+                status_code=503, detail="Serviço temporariamente indisponível"
+            ) from exc
+        metrics.incr("account_event_published", len(contratos))
+        logger.info(
+            "%d evento(s) da conta publicado(s) em %s", len(contratos), ROUTE_ACCOUNT_EVENTS
+        )
+    return len(contratos)
 
 
 @router.post("/whatsapp")
@@ -184,8 +245,22 @@ async def receive_whatsapp(
         raise HTTPException(status_code=401, detail="Assinatura inválida")
 
     inbound = parse_inbound(raw_body)
-    _log_account_events(raw_body)
+    account_events = extract_account_events(raw_body)
+    _log_account_events(account_events)
+
+    # Reaproveita a correlação aberta pelo middleware — que respeita o
+    # `x-correlation-id` recebido. Gerar um id aqui faria o mesmo fluxo aparecer
+    # no Loki com dois ids: o do chamador e o nosso.
+    correlation_id = current_context().correlation_id or new_id()
+
+    account_events_published = 0
+    if account_events and settings.is_broker_pipeline:
+        account_events_published = await _publish_account_events(account_events, correlation_id)
+
     if not inbound:
+        if account_events_published:
+            response.status_code = 202
+            return {"status": "accepted", "published": 0, "accountEvents": account_events_published}
         # Status de entrega ou payload sem mensagem: 200 para a Meta não reenviar,
         # e nenhum job financeiro é criado.
         metrics.incr("webhook_ignored")
@@ -198,10 +273,6 @@ async def receive_whatsapp(
         metrics.observe_ms("webhook_latency_ms", (time.monotonic() - started) * 1000)
         return {"status": "accepted"}
 
-    # Reaproveita a correlação aberta pelo middleware — que respeita o
-    # `x-correlation-id` recebido. Gerar um id aqui faria o mesmo fluxo aparecer
-    # no Loki com dois ids: o do chamador e o nosso.
-    correlation_id = current_context().correlation_id or new_id()
     messages: list[InboundMessageV1] = []
     for item in inbound:
         try:

@@ -17,8 +17,25 @@ geral e as variáveis de ambiente estão no [README](../README.md).
 | Fila de entrada       | `whatsapp.inbound.v1`                                           | mensagens individuais do webhook                                                        |
 | Fila de processamento | `whatsapp.processing.v1`                                        | jobs consolidados por telefone                                                          |
 | Fila de saída         | `whatsapp.outbound.v1`                                          | respostas a entregar (ver [ADR-0011](adrs/0011-entrega-assincrona-em-fila-de-saida.md)) |
+| Eventos da conta      | `whatsapp.account_events.v1`                                    | eventos da Meta que não são mensagens → painel `/ops/whatsapp` (ver abaixo)             |
 | Retry                 | `whatsapp.{inbound,processing,outbound}.retry.{1,4,16,60,300}s` | TTL fixo, dead-letter de volta à fila de origem                                         |
 | DLQ                   | `whatsapp.{inbound,processing,outbound}.dlq`                    | falhas permanentes ou tentativas esgotadas                                              |
+
+### Eventos da conta do WhatsApp
+
+Campos do webhook que não são `messages` — como `phone_number_name_update`
+(decisão do nome de exibição, com o `rejection_reason` que o WhatsApp Manager não
+mostra) — são logados pelo webhook (`Evento da conta WhatsApp: field=…`),
+publicados em `whatsapp.account_events.v1` e gravados pelo consumer em
+`ops_whatsapp_account_events` via `POST /internal/ops/whatsapp-account-events`.
+Aparecem em **`/ops/whatsapp`**.
+
+- Só chegam os campos **assinados** no painel de desenvolvedor da Meta (app →
+  WhatsApp → Configuração → Campos do webhook).
+- Sem broker, o webhook responde `503` e a Meta reenvia. Com a API fora, o
+  consumer reagenda com backoff; esgotadas as tentativas, o evento fica em
+  `whatsapp.account_events.dlq`. Essa DLQ **não** entra no catálogo de falhas
+  (o catálogo grava pela mesma API) — o rastro que sobra é a linha de log.
 
 Chaves no Redis:
 
