@@ -16,6 +16,7 @@ ou assinatura, e não baixa mídia: tudo isso roda nos consumers. O caminho anti
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
 import time
 
@@ -30,7 +31,7 @@ from ..messaging.contracts import RAW_TYPE_TEXT_TOO_LONG, InboundMessageV1, new_
 from ..observability.logging import current_context, log_context, safe_phone
 from ..services.metrics import metrics
 from ..services.phone import normalize_phone
-from ..services.whatsapp_inbound import InboundMessage, parse_inbound
+from ..services.whatsapp_inbound import InboundMessage, extract_account_events, parse_inbound
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +150,22 @@ def _too_long_contract(item: InboundMessage, correlation_id: str) -> InboundMess
     )
 
 
+def _log_account_events(raw_body: bytes) -> None:
+    """Registra eventos da conta que não são mensagens (ex.: decisão do nome).
+
+    Ex.: ``phone_number_name_update`` traz ``decision`` e ``rejection_reason``
+    — o painel da Meta não mostra o motivo de rejeição; só o webhook. O
+    ``value`` desses eventos traz dados do número da empresa, não de usuários.
+    """
+    for field, value in extract_account_events(raw_body):
+        metrics.incr("webhook_account_event")
+        logger.warning(
+            "Evento da conta WhatsApp: field=%s value=%s",
+            field,
+            json.dumps(value, ensure_ascii=False),
+        )
+
+
 @router.post("/whatsapp")
 async def receive_whatsapp(
     response: Response,
@@ -167,6 +184,7 @@ async def receive_whatsapp(
         raise HTTPException(status_code=401, detail="Assinatura inválida")
 
     inbound = parse_inbound(raw_body)
+    _log_account_events(raw_body)
     if not inbound:
         # Status de entrega ou payload sem mensagem: 200 para a Meta não reenviar,
         # e nenhum job financeiro é criado.

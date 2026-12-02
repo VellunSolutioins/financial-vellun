@@ -60,6 +60,7 @@ KNOWN_COUNTERS = (
     "webhook_body_too_large",
     "webhook_text_too_long",
     "webhook_invalid_item",
+    "webhook_account_event",
     "publish_confirmed",
     "publish_failed",
     # Consumo de entrada
