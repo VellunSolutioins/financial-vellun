@@ -361,7 +361,10 @@ export class AccountDeletionService {
           failedMessagesDeleted: failed.count,
           paymentsRetained: payments,
           subscriptionsCanceled: live.length,
-          hadPaidSubscription: live.some((sub) => sub.provider !== null),
+          // Só quem já tem assinatura no PSP chegou a ser cobrado: um checkout aberto e nunca pago não.
+          hadPaidSubscription: live.some(
+            (sub) => sub.provider !== null && !!sub.providerSubscriptionId,
+          ),
         };
       }, DELETION_TX_OPTIONS)
       .catch((error: unknown) => {

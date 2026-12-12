@@ -740,4 +740,17 @@ integration('exclusão de conta (PostgreSQL)', () => {
     expect(rejected.reason).toBeInstanceOf(NotFoundException);
     expect(await prisma.user.findUnique({ where: { id: mine.userId } })).toBeNull();
   });
+  it('checkout aberto e nunca pago: o e-mail não diz que uma assinatura foi cancelada', async () => {
+    const mine = await fullUser('k', '9990');
+    await prisma.subscription.deleteMany({ where: { userId: mine.userId } });
+    await prisma.subscription.create({
+      data: { userId: mine.userId, planId, status: 'pending', provider: 'teste-privacidade' },
+    });
+
+    await service().execute(mine.userId, { requestedBy: 'user' });
+
+    expect(sendAccountDeleted).toHaveBeenCalledWith(
+      expect.objectContaining({ hadSubscription: false }),
+    );
+  });
 });
