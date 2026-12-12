@@ -16,6 +16,7 @@ integration('retenção da cobrança (PostgreSQL)', () => {
   let prisma: FinancialEnv['prisma'];
   let planId: string;
   let service: BillingRetentionService;
+  const deleteCustomer = jest.fn();
   const now = new Date('2031-06-15T12:00:00.000Z');
 
   /** Data `years` anos e `days` dias antes de `now`, contando como o serviço (por calendário). */
@@ -29,7 +30,7 @@ integration('retenção da cobrança (PostgreSQL)', () => {
   beforeAll(async () => {
     env = await createFinancialEnv();
     prisma = env.prisma;
-    service = new BillingRetentionService(prisma);
+    service = new BillingRetentionService(prisma, { name: PROVIDER, deleteCustomer } as any);
     planId = (
       await prisma.plan.create({
         data: {
@@ -199,5 +200,61 @@ integration('retenção da cobrança (PostgreSQL)', () => {
     await service.purgeExpired(later);
     expect(await exists(row.id)).toBe(0);
     expect(await exists(sub.id)).toBe(0);
+  });
+  describe('clientes do Asaas que ficaram para trás', () => {
+    const customerOf = async (id: string) =>
+      (await prisma.subscription.findUniqueOrThrow({ where: { id } })).providerCustomerId;
+
+    beforeEach(() => deleteCustomer.mockReset().mockResolvedValue(undefined));
+
+    it('apaga o cliente sem pagamento recente e solta o vínculo', async () => {
+      const customer = `cus_${randomUUID()}`;
+      const sub = await subscription(null, ago(0, 30), { providerCustomerId: customer });
+      await payment(sub.id, null, ago(0, 30));
+
+      const result = await service.releaseProviderCustomers(now);
+
+      expect(result.released).toBeGreaterThanOrEqual(1);
+      expect(deleteCustomer).toHaveBeenCalledWith(customer);
+      expect(await customerOf(sub.id)).toBeNull();
+    });
+
+    it('com pagamento dentro do prazo de reembolso, espera', async () => {
+      const customer = `cus_${randomUUID()}`;
+      const sub = await subscription(null, ago(0, 30), { providerCustomerId: customer });
+      await payment(sub.id, null, ago(0, 3));
+
+      await service.releaseProviderCustomers(now);
+
+      expect(deleteCustomer).not.toHaveBeenCalledWith(customer);
+      expect(await customerOf(sub.id)).toBe(customer);
+    });
+
+    it('se o Asaas falha, mantém o vínculo para tentar de novo e segue para o próximo', async () => {
+      const bad = `cus_${randomUUID()}`;
+      const good = `cus_${randomUUID()}`;
+      const badSub = await subscription(null, ago(0, 30), { providerCustomerId: bad });
+      const goodSub = await subscription(null, ago(0, 30), { providerCustomerId: good });
+      deleteCustomer.mockImplementation(async (id: string) => {
+        if (id === bad) throw new Error('Asaas fora do ar');
+      });
+
+      const result = await service.releaseProviderCustomers(now);
+
+      expect(result.failed).toBeGreaterThanOrEqual(1);
+      expect(await customerOf(badSub.id)).toBe(bad);
+      expect(await customerOf(goodSub.id)).toBeNull();
+    });
+
+    it('nunca mexe no cliente de quem tem conta', async () => {
+      const userId = await env.createUser();
+      const customer = `cus_${randomUUID()}`;
+      const sub = await subscription(userId, ago(0, 30), { providerCustomerId: customer });
+
+      await service.releaseProviderCustomers(now);
+
+      expect(deleteCustomer).not.toHaveBeenCalledWith(customer);
+      expect(await customerOf(sub.id)).toBe(customer);
+    });
   });
 });

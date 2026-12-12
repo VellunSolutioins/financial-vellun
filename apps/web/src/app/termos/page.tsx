@@ -122,7 +122,9 @@ function buildSections(plans: PublicPlan[] | null): LegalSection[] {
     {
       title: 'Encerramento da conta',
       paragraphs: [
-        `Você pode pedir a exclusão da sua conta a qualquer momento, por e-mail, em ${CONTACT_EMAIL}. Cancele antes a assinatura, se quiser evitar novas cobranças. Como os seus dados são tratados depois do pedido está descrito na Política de Privacidade.`,
+        `Você pode excluir a sua conta a qualquer momento, sozinho, em Minha Conta, na área "Privacidade e dados". Se não conseguir entrar, peça por e-mail, em ${CONTACT_EMAIL}, a partir do e-mail cadastrado.`,
+        `A exclusão cancela a assinatura na hora, sem novas cobranças, e não devolve o que sobrar do período já pago. Se você quer desistir da compra dentro dos ${formatDays(refundWindowDays)} de arrependimento, peça o reembolso antes de excluir.`,
+        'Como os seus dados são tratados depois da exclusão está descrito na Política de Privacidade.',
         'Podemos suspender ou encerrar contas usadas para fraude, para violar a lei ou para comprometer a segurança do serviço.',
       ],
     },

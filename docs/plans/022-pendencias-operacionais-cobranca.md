@@ -197,6 +197,14 @@ Reter por 5 anos só é verdade se algo apaga depois. Novo `BillingRetentionServ
 - Reembolso de conta excluída continua possível dentro dos 7 dias; o painel mostra "(conta excluída)" e não há e-mail a enviar (`accountDeleted: true`).
 - Ficam para o PR 6: telas, exportação, script de último recurso e o ajuste do texto para "5 anos". Fica para o PR 7: Redis.
 
+**Como ficou (PR 6, fases 3.2 e 3.3):** "Privacidade e dados" em Minha Conta (exportar e excluir, com senha e resumo do que sai), `PrivacyController` (`GET /privacy/account/preview`, `POST /privacy/account/delete`, `GET /privacy/export`), `privacy:delete-account` (`preview` por padrão, `--confirm` para executar), e Termos e Privacidade dizendo que dá para excluir e baixar os dados no aplicativo. Decisões que o plano não previa:
+
+- **POST e não DELETE** na exclusão: o cliente HTTP do app não envia corpo em DELETE. **Senha errada é 403**, não 401: o cliente trata 401 como sessão vencida, renova e repete, o que gastaria duas das cinco tentativas.
+- **Cliente do Asaas não é apagado se há pagamento nos últimos 7 dias** (o estorno é feito nele). `releaseProviderCustomers`, passada diária no `BillingRetentionService`, apaga depois e também refaz o que o Asaas recusou.
+- **Trava da linha do usuário** na transação de exclusão (depois das travas das assinaturas, a mesma ordem do webhook): um checkout concorrente ou é visto pela releitura ou falha por o usuário já não existir.
+- **A Privacidade continua dizendo "pelo prazo que a lei exige"**, sem o número: os 5 anos seguem provisórios.
+- Exportação: colunas de segredo (`hash`, `token`, `secret`, `password`) nunca saem, e um teste cobre todo modelo classificado. Não há exportação manual por e-mail: quem não entra redefine a senha.
+
 **Aceite da fase:**
 
 - um usuário completo (lançamentos, cartão, fatura, WhatsApp, IA, assinatura no sandbox) é excluído e não sobra nada com o seu `userId` ou telefone;

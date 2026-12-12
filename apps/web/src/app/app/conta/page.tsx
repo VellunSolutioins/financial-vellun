@@ -12,6 +12,7 @@ import { useAuth } from '@/contexts/auth-context';
 import { useToast } from '@/components/ui/toast';
 import { WhatsappCard } from '@/components/whatsapp/whatsapp-card';
 import { SubscriptionSummaryCard } from '@/components/billing/subscription-summary-card';
+import { PrivacyCard } from '@/components/account/privacy-card';
 import { SessionsCard } from '@/components/account/sessions-card';
 import {
   getProfile,
@@ -543,6 +544,8 @@ export default function MinhaContaPage() {
       </Card>
 
       <SessionsCard />
+
+      <PrivacyCard />
     </div>
   );
 }

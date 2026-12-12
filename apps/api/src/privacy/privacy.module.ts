@@ -1,19 +1,16 @@
 import { Module } from '@nestjs/common';
 
-import { BillingModule } from '../billing/billing.module';
-import { MailModule } from '../mail/mail.module';
-import { AccountDeletionService } from './account-deletion.service';
-import { BillingRetentionService } from './billing-retention.service';
+import { AuthModule } from '../auth/auth.module';
+import { PrivacyController } from './privacy.controller';
+import { PrivacyCoreModule } from './privacy-core.module';
 
 /**
- * Privacidade: exclusão de conta e fim da guarda da cobrança anônima.
- *
- * Ainda sem rota: a tela de Minha Conta e o script de último recurso (plano 022,
- * fase 3.2 e 3.3) chamam o `AccountDeletionService`.
+ * Privacidade: exclusão de conta, exportação de dados e fim da guarda da cobrança
+ * anônima. A tela de Minha Conta (`PrivacyController`) e o script de último recurso
+ * (plano 022, fases 3.2 e 3.3) chamam o mesmo `AccountDeletionService`.
  */
 @Module({
-  imports: [BillingModule, MailModule],
-  providers: [AccountDeletionService, BillingRetentionService],
-  exports: [AccountDeletionService],
+  imports: [AuthModule, PrivacyCoreModule],
+  controllers: [PrivacyController],
 })
 export class PrivacyModule {}

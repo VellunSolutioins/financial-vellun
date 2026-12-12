@@ -22,16 +22,16 @@ itens que não são código e que o [rollout](004-billing-rollout.md) lista como
 
 ## Dependem de você (fora do código)
 
-| Item                           | O que fazer                                                                                                                                 | Status   |
+| Item                           | O que fazer                                                                                                                                                 | Status       |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
 | Caixa `contato@zeloo.app.br`   | Criada (Zoho). Rotina e modelos em [019](019-atendimento-contato-e-pedidos-de-titular.md). Falta o teste de envio/recebimento real e definir um substituto. | Em andamento |
-| Revisão por advogado           | Levar Termos e Privacidade. Pontos a validar: arrependimento, reajuste com 30 dias de aviso, base legal, transferência internacional.       | Pendente |
-| NFS-e                          | Falar com o contador: enquadramento, município, emissão da nota. O recibo do Asaas não substitui a nota. O Asaas oferece emissão integrada. | Pendente |
-| DPA / suboperadores do Asaas   | Ler o que o Asaas diz sobre dados no contrato aceito na abertura da conta.                                                                  | Pendente |
-| DPA dos demais prestadores     | OpenAI, Meta, Resend, Railway, Grafana: confirmar região dos dados e termos de proteção de dados de cada um.                                | Pendente |
-| PCI DSS                        | Cenário esperado: SAQ A (checkout hospedado, sem cartão no Zeloo). Confirmar e guardar a evidência.                                         | Pendente |
-| Plano de resposta a incidentes | Escrever (detecção, contenção, notificação da ANPD e dos titulares em até 3 dias úteis). A Privacidade já promete essa comunicação.         | Pendente |
-| Backup do Postgres             | Preencher a tabela de [011](011-retencao-e-backups.md#backups) e fazer o primeiro ensaio de restauração.                                    | Pendente |
+| Revisão por advogado           | Levar Termos e Privacidade. Pontos a validar: arrependimento, reajuste com 30 dias de aviso, base legal, transferência internacional.                       | Pendente     |
+| NFS-e                          | Falar com o contador: enquadramento, município, emissão da nota. O recibo do Asaas não substitui a nota. O Asaas oferece emissão integrada.                 | Pendente     |
+| DPA / suboperadores do Asaas   | Ler o que o Asaas diz sobre dados no contrato aceito na abertura da conta.                                                                                  | Pendente     |
+| DPA dos demais prestadores     | OpenAI, Meta, Resend, Railway, Grafana: confirmar região dos dados e termos de proteção de dados de cada um.                                                | Pendente     |
+| PCI DSS                        | Cenário esperado: SAQ A (checkout hospedado, sem cartão no Zeloo). Confirmar e guardar a evidência.                                                         | Pendente     |
+| Plano de resposta a incidentes | Escrever (detecção, contenção, notificação da ANPD e dos titulares em até 3 dias úteis). A Privacidade já promete essa comunicação.                         | Pendente     |
+| Backup do Postgres             | Preencher a tabela de [011](011-retencao-e-backups.md#backups) e fazer o primeiro ensaio de restauração.                                                    | Pendente     |
 
 **Valores assumidos até a confirmação** (plano 022): retenção da cobrança por 5 anos, em registro anônimo.
 Confirmar com contador/advogado e, se mudar, seguir a tabela "Valores provisórios" do plano.
@@ -42,9 +42,9 @@ O plano para fechar todos está em [022-pendencias-operacionais-cobranca.md](pla
 
 Cada um precisa de um responsável humano ou de código antes de crescer a base de clientes:
 
-1. **Exclusão de conta por e-mail.** O serviço existe (`AccountDeletionService`, [011](011-retencao-e-backups.md#exclusão-de-conta-lgpd)),
-   mas ainda **não há tela nem script** para acioná-lo: vêm no PR 6 do [plano 022](plans/022-pendencias-operacionais-cobranca.md).
-   Antes de usar em produção, conferir no sandbox que o Asaas aceita `DELETE /customers/{id}`.
+1. **Exclusão de conta.** Em Minha Conta, "Privacidade e dados" (com exportação dos dados), e por script para quem não
+   consegue entrar ([011](011-retencao-e-backups.md#exclusão-de-conta-lgpd), [019](019-atendimento-contato-e-pedidos-de-titular.md)).
+   Falta, no sandbox do Asaas, conferir que `DELETE /customers/{id}` funciona **e** se um estorno ainda é aceito depois dele.
 2. **Reembolso de 7 dias.** Pelo `/ops`, em Reembolsos (só `ops_admin`): estorno total, com justificativa, auditoria e e-mail ao cliente.
    Falta o **teste ponta a ponta no sandbox** e conferir que o webhook de produção do Asaas inclui `PAYMENT_REFUNDED` e `PAYMENT_REFUND_IN_PROGRESS`.
 3. **Aviso de 30 dias antes de mudar o preço.** Só vale se algum dia se reajustar quem já assina, e hoje o sistema não faz isso:
