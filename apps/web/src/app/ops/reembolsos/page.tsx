@@ -134,9 +134,11 @@ export default function OpsReembolsosPage() {
         { reason },
       );
       toast.success(
-        result.emailSent
-          ? 'Reembolso pedido ao Asaas. O cliente foi avisado por e-mail.'
-          : 'Reembolso pedido ao Asaas, mas o e-mail ao cliente não saiu. Avise por contato@.',
+        result.accountDeleted
+          ? 'Reembolso pedido ao Asaas. A conta já foi excluída, então não há e-mail a enviar.'
+          : result.emailSent
+            ? 'Reembolso pedido ao Asaas. O cliente foi avisado por e-mail.'
+            : 'Reembolso pedido ao Asaas, mas o e-mail ao cliente não saiu. Avise por contato@.',
       );
       setAlvo(null);
       if (busca) await carregar(busca, page);
@@ -221,7 +223,9 @@ export default function OpsReembolsosPage() {
               <div className="min-w-0">
                 <p className="text-lg font-semibold tabular-nums">{formatBRL(payment.amount)}</p>
                 <p className="truncate text-sm text-muted-foreground">
-                  {payment.userName} · {payment.userEmail}
+                  {payment.userId === null
+                    ? payment.userEmail
+                    : `${payment.userName} · ${payment.userEmail}`}
                 </p>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -307,7 +311,10 @@ export default function OpsReembolsosPage() {
                   'Este não é o pagamento mais recente da assinatura: estornar não a cancela. '}
                 {alvo.cancelsSubscription === null &&
                   'Não foi possível saber se a assinatura será cancelada. '}
-                O cliente recebe um e-mail avisando do pedido. Não dá para desfazer daqui.
+                {alvo.userId === null
+                  ? 'A conta deste cliente foi excluída: não há e-mail a enviar. '
+                  : 'O cliente recebe um e-mail avisando do pedido. '}
+                Não dá para desfazer daqui.
               </p>
             </div>
           )

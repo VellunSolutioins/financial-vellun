@@ -211,6 +211,29 @@ describe('AsaasPaymentProvider — chamadas ao Asaas', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('deleteCustomer remove o cliente pelo id', async () => {
+    const fetchMock = mockFetch(200, { deleted: true, id: 'cus_1' });
+
+    await expect(makeProvider(API).deleteCustomer('cus_1')).resolves.toBeUndefined();
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe('https://asaas.test/v3/customers/cus_1');
+    expect((init as RequestInit).method).toBe('DELETE');
+  });
+
+  it('deleteCustomer trata cliente já removido (404) como sucesso', async () => {
+    mockFetch(404, { errors: [{ description: 'Cliente não encontrado' }] });
+    await expect(makeProvider(API).deleteCustomer('cus_1')).resolves.toBeUndefined();
+  });
+
+  it('deleteCustomer propaga os demais erros', async () => {
+    mockFetch(500, { errors: [{ description: 'erro interno' }] });
+    await expect(makeProvider(API).deleteCustomer('cus_1')).rejects.toMatchObject({
+      name: 'AsaasApiError',
+      status: 500,
+    });
+  });
+
   it('cancelSubscription propaga os demais erros', async () => {
     mockFetch(500, { errors: [{ description: 'erro interno' }] });
 

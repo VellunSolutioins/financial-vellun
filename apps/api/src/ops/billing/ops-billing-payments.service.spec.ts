@@ -94,6 +94,20 @@ describe('OpsBillingPaymentsService.search', () => {
     expect(audit.recordBestEffort).not.toHaveBeenCalled();
   });
 
+  it('cobrança de conta excluída aparece sem dono, sem mascarar nem auditar visualização', async () => {
+    const { service, audit } = build([row({ userId: null, user: null })]);
+
+    const [item] = (await service.search({ paymentId: 'pay_abc' }, admin)).items;
+
+    expect(item).toMatchObject({
+      userId: null,
+      userEmail: '(conta excluída)',
+      userName: '(conta excluída)',
+    });
+    // Sem titular, não há dado pessoal a ser visto: nada a auditar.
+    expect(audit.recordBestEffort).not.toHaveBeenCalled();
+  });
+
   it('o valor sai com duas casas e o pagamento recente está dentro do prazo', async () => {
     const { service } = build();
     const [item] = (await service.search({ paymentId: 'pay_abc' }, admin)).items;

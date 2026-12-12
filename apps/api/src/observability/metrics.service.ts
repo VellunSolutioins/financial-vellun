@@ -19,6 +19,7 @@ export const MAIL_TEMPLATES = [
   'password_changed',
   'email_changed',
   'refund_requested',
+  'account_deleted',
 ] as const;
 export type MailTemplate = (typeof MAIL_TEMPLATES)[number];
 

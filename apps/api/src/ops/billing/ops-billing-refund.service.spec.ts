@@ -98,6 +98,7 @@ describe('OpsBillingRefundService.refund', () => {
       withinRefundWindow: true,
       cancelsSubscription: true,
       emailSent: true,
+      accountDeleted: false,
     });
   });
 
@@ -190,6 +191,24 @@ describe('OpsBillingRefundService.refund', () => {
       );
       const erro = await service.refund('pay-1', 'motivo', admin).catch((e) => e);
       expect(erro.message).not.toContain('/payments/');
+    });
+  });
+
+  it('conta já excluída: estorna, audita e não tenta avisar ninguém (não é falha)', async () => {
+    const { service, provider, audit, mail } = build(payment({ userId: null, user: null }));
+
+    const result = await service.refund('pay-1', 'arrependimento', admin);
+
+    expect(provider.refundPayment).toHaveBeenCalledWith({ providerPaymentId: 'pay_abc' });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ result: OpsAuditResult.success }),
+      expect.anything(),
+    );
+    expect(mail.sendRefundRequested).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      outcome: 'requested',
+      emailSent: false,
+      accountDeleted: true,
     });
   });
 

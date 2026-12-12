@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 
+import { accountDeletedMessage } from './account-deleted.template';
 import { emailChangedMessage } from './email-changed.template';
 import { LogMailTransport } from './log-mail.transport';
 import { createMailTransport } from './mail.module';
@@ -335,6 +336,10 @@ describe('rodapé de contato nos e-mails do sistema', () => {
     ],
     ['e-mail trocado', () => emailChangedMessage(emailChangedMail)],
     ['reembolso pedido', () => refundRequestedMessage(refundMail)],
+    [
+      'conta excluída',
+      () => accountDeletedMessage({ to: 'joao@example.com', name: 'Joao', hadSubscription: true }),
+    ],
   ];
 
   it.each(templates)('%s: leva o contato no texto e no HTML (com mailto)', (_name, build) => {
@@ -484,5 +489,48 @@ describe('MailService: reembolso', () => {
 
     expect(send.mock.calls[0][0].to).toBe('a@b.com');
     expect(metrics.observeMail).toHaveBeenCalledWith('refund_requested', 'sent');
+  });
+});
+
+describe('accountDeletedMessage', () => {
+  const mail = { to: 'joao@example.com', name: 'Joao Grilo', hadSubscription: true };
+
+  it('confirma a exclusão, cita o cancelamento e avisa quem não pediu', () => {
+    const { subject, text } = accountDeletedMessage(mail);
+    expect(subject).toBe('Sua conta no Zeloo foi excluída');
+    expect(text).toContain('Olá, Joao.');
+    expect(text).toContain('foi excluída');
+    expect(text).toContain('assinatura foi cancelada');
+    expect(text).toContain('Se não foi você que pediu a exclusão');
+  });
+
+  it('sem assinatura, não fala de cancelamento', () => {
+    const { text, html } = accountDeletedMessage({ ...mail, hadSubscription: false });
+    expect(text).not.toContain('assinatura');
+    expect(html).not.toContain('assinatura');
+  });
+
+  it('diz que a cobrança fica guardada, sem prometer um prazo em anos', () => {
+    const { text } = accountDeletedMessage(mail);
+    expect(text).toContain('pelo prazo que a lei exige');
+    expect(text).not.toMatch(/\d+ anos/);
+  });
+
+  it('escapa o nome no HTML', () => {
+    const { html } = accountDeletedMessage({ ...mail, name: '<script>x</script>' });
+    expect(html).not.toContain('<script>');
+  });
+});
+
+describe('MailService: conta excluída', () => {
+  it('tem template próprio na métrica', async () => {
+    const send = jest.fn().mockResolvedValue('sent');
+    const metrics = { observeMail: jest.fn() };
+    const service = new MailService({ send } as any, metrics as any);
+
+    await service.sendAccountDeleted({ to: 'a@b.com', name: 'A', hadSubscription: false });
+
+    expect(send.mock.calls[0][0].to).toBe('a@b.com');
+    expect(metrics.observeMail).toHaveBeenCalledWith('account_deleted', 'sent');
   });
 });

@@ -79,7 +79,12 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
 
   afterAll(async () => {
     if (!prisma) return;
-    // A auditoria é append-only (trigger): fica. Pagamentos saem com o usuário.
+    // A auditoria é append-only (trigger): fica.
+    // Cobrança não sai mais com o usuário (fica sem dono, para a retenção): apagar à mão.
+    if (userId) {
+      await prisma.payment.deleteMany({ where: { userId } });
+      await prisma.subscription.deleteMany({ where: { userId } });
+    }
     if (userId) await prisma.user.deleteMany({ where: { id: userId } });
     if (planId) await prisma.plan.deleteMany({ where: { id: planId } });
     await prisma.$disconnect();

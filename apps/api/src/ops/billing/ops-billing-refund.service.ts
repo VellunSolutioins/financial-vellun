@@ -33,6 +33,8 @@ export interface RefundResult {
   cancelsSubscription: boolean | null;
   /** O aviso ao cliente foi enviado. Falha de envio não desfaz o estorno. */
   emailSent: boolean;
+  /** Conta excluída: não há a quem avisar, e isso não é falha. */
+  accountDeleted: boolean;
 }
 
 /**
@@ -83,7 +85,7 @@ export class OpsBillingRefundService {
 
     let done: {
       result: RefundResult;
-      mail: { to: string; name: string; amount: string; paidAt: Date | null };
+      mail: { to: string; name: string; amount: string; paidAt: Date | null } | null;
     };
     try {
       done = await this.prisma.$transaction(async (tx) => {
@@ -138,13 +140,18 @@ export class OpsBillingRefundService {
             withinRefundWindow: window.withinRefundWindow,
             cancelsSubscription,
             emailSent: false,
+            accountDeleted: payment.user === null,
           },
-          mail: {
-            to: payment.user.email,
-            name: payment.user.name,
-            amount: payment.amount.toFixed(2),
-            paidAt: payment.paidAt,
-          },
+          // Quem excluiu a conta ainda pode pedir o reembolso dentro dos 7 dias:
+          // o estorno vale, só não há e-mail para avisar.
+          mail: payment.user
+            ? {
+                to: payment.user.email,
+                name: payment.user.name,
+                amount: payment.amount.toFixed(2),
+                paidAt: payment.paidAt,
+              }
+            : null,
         };
       }, REFUND_TX_OPTIONS);
     } catch (error) {
@@ -165,6 +172,7 @@ export class OpsBillingRefundService {
 
     // Depois do commit e sem relançar: o estorno já foi pedido, e um e-mail que
     // não saiu não pode virar "erro" para quem acabou de estornar.
+    if (done.mail === null) return done.result;
     try {
       await this.mail.sendRefundRequested({
         ...done.mail,

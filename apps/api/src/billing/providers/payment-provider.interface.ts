@@ -191,6 +191,12 @@ export interface PaymentProvider {
   createCustomer(input: CreateCustomerInput): Promise<ProviderCustomer>;
   createCheckout(input: CreateCheckoutInput): Promise<CheckoutSession>;
   cancelSubscription(input: CancelSubscriptionInput): Promise<void>;
+  /**
+   * Remove o cliente no PSP (exclusão de conta). Melhor esforço: o PSP pode
+   * recusar quando há cobrança registrada, e quem chama segue mesmo assim.
+   * Cliente que já não existe lá não é erro.
+   */
+  deleteCustomer(providerCustomerId: string): Promise<void>;
   getSubscription(providerSubscriptionId: string): Promise<ProviderSubscription>;
   /**
    * Estado atual de uma cobrança no PSP. O webhook só avisa que algo mudou; o

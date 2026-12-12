@@ -29,7 +29,8 @@ export interface BillingPaymentItem {
   withinRefundWindow: boolean | null;
   planName: string | null;
   subscriptionStatus: string | null;
-  userId: string;
+  /** `null`: conta excluída. A cobrança é retida sem identificar ninguém. */
+  userId: string | null;
   /** Mascarados, a não ser para quem tem `canViewSensitive`. */
   userEmail: string;
   userName: string;
@@ -43,6 +44,9 @@ export interface BillingPaymentItem {
    */
   cancelsSubscription: boolean | null;
 }
+
+/** O que a tela mostra no lugar de nome e e-mail quando a conta foi excluída. */
+export const DELETED_ACCOUNT = '(conta excluída)';
 
 const INCLUDE = {
   user: { select: { email: true, name: true } },
@@ -104,12 +108,14 @@ export class OpsBillingPaymentsService {
       rows.map((row) => this.toItem(row, requested.has(row.id), operator.canViewSensitive)),
     );
 
-    if (operator.canViewSensitive && rows.length > 0) {
+    // Só há o que revelar em pagamento que ainda tem dono.
+    const owned = rows.find((row) => row.userId !== null);
+    if (operator.canViewSensitive && owned) {
       await this.audit.recordBestEffort({
         operatorId: operator.id,
         action: OPS_AUDIT_ACTIONS.paymentsViewed,
         targetType: OPS_AUDIT_TARGETS.user,
-        targetId: rows[0].userId,
+        targetId: owned.userId,
         reason: 'busca de pagamentos para estorno, com dados em claro',
         result: OpsAuditResult.success,
       });
@@ -181,8 +187,8 @@ export class OpsBillingPaymentsService {
       planName: row.subscription?.plan.name ?? null,
       subscriptionStatus: row.subscription?.status ?? null,
       userId: row.userId,
-      userEmail: reveal ? row.user.email : maskEmail(row.user.email),
-      userName: reveal ? row.user.name : maskName(row.user.name),
+      userEmail: row.user ? (reveal ? row.user.email : maskEmail(row.user.email)) : DELETED_ACCOUNT,
+      userName: row.user ? (reveal ? row.user.name : maskName(row.user.name)) : DELETED_ACCOUNT,
       refundRequested: alreadyRequested,
       refundable: blocked === null,
       refundBlockedReason: blocked,
