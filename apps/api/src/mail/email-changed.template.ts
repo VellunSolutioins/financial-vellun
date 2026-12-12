@@ -1,3 +1,4 @@
+import { contactFooterHtml, contactFooterText } from './mail-footer';
 import { MailMessage } from './mail-transport';
 import { escapeHtml, firstName } from './password-reset.template';
 
@@ -42,6 +43,8 @@ export function emailChangedMessage(mail: EmailChangedMail): MailMessage {
     '',
     revert,
     mail.revertUrl,
+    '',
+    contactFooterText(),
   ].join('\n');
 
   const revertUrl = escapeHtml(mail.revertUrl);
@@ -58,6 +61,7 @@ export function emailChangedMessage(mail: EmailChangedMail): MailMessage {
           <p style="margin:0;">
             <a href="${revertUrl}" style="display:inline-block;padding:14px 24px;border-radius:10px;background:#111827;color:#ffffff;text-decoration:none;font-weight:bold;">Não fui eu</a>
           </p>
+          ${contactFooterHtml()}
         </td>
       </tr>
     </table>

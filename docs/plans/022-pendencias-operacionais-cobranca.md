@@ -56,9 +56,12 @@ Perguntas a levar:
 | "Precisa guardar quem pagou" | Revisar D1: em vez de anonimizar tudo, guardar um registro mínimo identificável (nome, documento, valor, data) numa tabela própria, com base legal e prazo na Privacidade. Muda a migration e o `AccountDeletionService`. |
 | Prazo maior para chargeback  | Prazo maior só para os pagamentos que tiveram contestação.                                                                                                                                                                |
 
-## Fase 0: e-mail de contato (P)
+## Fase 0: e-mail de contato (P) ✅ feita (menos o teste de envio real)
 
 **Objetivo:** o endereço existe de ponta a ponta e o prazo de 15 dias tem dono.
+
+> **Como ficou (PR 2):** itens 1 a 3 e 5 feitos. Desvios do plano: `MAIL_REPLY_TO` **vazio assume `contato@zeloo.app.br`** em vez de omitir o `Reply-To` (assim o Railway não precisa de variável nova para o comportamento certo); um valor que não parece e-mail impede a API de subir, só com `MAIL_PROVIDER=resend`. O procedimento está em [019](../019-atendimento-contato-e-pedidos-de-titular.md).
+> **Item 4 (entrega):** o DNS foi conferido (Zoho recebe no raiz, Resend envia por `send.`; DMARC `p=none` sem `rua`, melhoria sugerida no 019). O **teste real de envio e recebimento** (Gmail → caixa, reset → Gmail, Responder) é do Bruno, depois do deploy: roteiro no fim do 019.
 
 1. **Fonte única.** ✅ `CONTACT_EMAIL` já está em `packages/shared/src/policy.ts` (fase 1) e saiu de [company-info.tsx](../../apps/web/src/components/marketing/company-info.tsx). A API não importa valores do `shared`: nos templates de e-mail ela lê o endereço de uma constante própria, amarrada por tipo como o `GRACE_DAYS`.
 2. **E-mails do sistema.** Os três templates ([password-reset](../../apps/api/src/mail/password-reset.template.ts), [password-changed](../../apps/api/src/mail/password-changed.template.ts), [email-changed](../../apps/api/src/mail/email-changed.template.ts)) ganham um rodapé "Dúvidas? Escreva para contato@zeloo.app.br". O remetente continua `nao-responda@`.
