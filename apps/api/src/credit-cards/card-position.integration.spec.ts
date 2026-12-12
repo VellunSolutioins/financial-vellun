@@ -131,7 +131,12 @@ integration('cartão: previsões, obrigações e créditos entre faturas (Postgr
 
   it('pagamento a mais na primeira fatura abate as futuras, que não aparecem como valor a pagar', async () => {
     const card = await newCard();
-    const first = await buy(card.accountId, 300, dayFromToday(-3), {
+    // Hoje, e não "três dias atrás": a 1ª parcela precisa cair na fatura ABERTA
+    // para a 2ª e a 3ª serem futuras. Com fechamento no dia 10, uma data três
+    // dias atrás cai na fatura anterior (já fechada) nos dias 10 a 12 de todo
+    // mês, e a 2ª parcela passava a ser a da fatura aberta: o teste só falhava
+    // nesses três dias.
+    const first = await buy(card.accountId, 300, dayFromToday(0), {
       recurrenceType: 'parcelado',
       installments: 3,
     });

@@ -5,4 +5,5 @@ export * from './schemas/category';
 export * from './schemas/account';
 export * from './schemas/billing';
 export * from './features';
+export * from './policy';
 export * from './types/api';
