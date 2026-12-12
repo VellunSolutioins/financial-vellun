@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 
-import { ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import {
@@ -560,10 +560,126 @@ integration('exclusão de conta (PostgreSQL)', () => {
     expect(
       (await prisma.payment.findUniqueOrThrow({ where: { id: mine.payment.id } })).status,
     ).toBe('refunded');
-    // Nada foi cancelado no PSP por conta desses avisos, e a assinatura sem relação ficou como estava.
-    expect(cancelSubscription).toHaveBeenCalledTimes(1); // só o da exclusão
+    // A cobrança paga depois da exclusão manda cancelar a assinatura no PSP (além do
+    // cancelamento da própria exclusão); o estorno não cancela nada. A assinatura
+    // sem relação ficou como estava.
+    expect(cancelSubscription).toHaveBeenCalledTimes(2);
     expect(
       (await prisma.subscription.findUniqueOrThrow({ where: { id: innocent.id } })).status,
     ).toBe('active');
+  });
+  it('checkout pendente (sem id no PSP) pago depois da exclusão: o PSP é mandado cancelar', async () => {
+    const mine = await fullUser('p', '7777');
+    // Assinatura que só tem o checkout: ainda não conhece o id do PSP.
+    const pending = await prisma.subscription.create({
+      data: {
+        userId: mine.userId,
+        planId,
+        status: 'pending',
+        provider: 'teste-privacidade',
+        providerCheckoutId: `chk_${randomUUID()}`,
+      },
+    });
+    await service().execute(mine.userId, { requestedBy: 'user' });
+    // A exclusão só conhecia a assinatura ativa.
+    expect(cancelSubscription).toHaveBeenCalledTimes(1);
+
+    const state = new SubscriptionStateService();
+    const charges = new ChargeSyncService(
+      { ...provider, name: 'teste-privacidade' } as any,
+      prisma,
+      new SubscriptionService(prisma, state, new SubscriptionAuditService(prisma)),
+      state,
+      new PaymentService(prisma),
+    );
+    const sub = await prisma.subscription.findUniqueOrThrow({
+      where: { id: pending.id },
+      include: { plan: true },
+    });
+    const newPspId = `sub_${randomUUID()}`;
+    await charges.sync(
+      sub,
+      {
+        id: `pay_${randomUUID()}`,
+        status: 'paid',
+        amount: '49.90',
+        currency: 'BRL',
+        dueAt: new Date(),
+        paidAt: new Date(),
+        providerSubscriptionId: newPspId,
+        providerCustomerId: null,
+        providerCheckoutId: pending.providerCheckoutId,
+      } as any,
+      'webhook',
+    );
+
+    // A primeira cobrança paga revela o id do PSP, e é ele que é cancelado.
+    expect(cancelSubscription).toHaveBeenLastCalledWith({ providerSubscriptionId: newPspId });
+    expect(cancelSubscription).toHaveBeenCalledTimes(2);
+  });
+
+  it('assinatura que muda durante a exclusão aborta tudo e a nova tentativa cancela no PSP', async () => {
+    const mine = await fullUser('r', '6666');
+    const pending = await prisma.subscription.create({
+      data: { userId: mine.userId, planId, status: 'pending', provider: 'teste-privacidade' },
+    });
+    const newPspId = `sub_${randomUUID()}`;
+    // Um webhook ativa a pendente no intervalo entre a leitura e a transação.
+    cancelSubscription.mockImplementationOnce(async () => {
+      await prisma.subscription.update({
+        where: { id: pending.id },
+        data: { status: 'active', providerSubscriptionId: newPspId },
+      });
+    });
+
+    await expect(service().execute(mine.userId, { requestedBy: 'user' })).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    // Nada foi apagado.
+    expect(await prisma.user.findUnique({ where: { id: mine.userId } })).not.toBeNull();
+    expect(await prisma.transaction.count({ where: { userId: mine.userId } })).toBeGreaterThan(0);
+    expect(sendAccountDeleted).not.toHaveBeenCalled();
+
+    // De novo: agora a assinatura é conhecida e é cancelada no PSP.
+    await service().execute(mine.userId, { requestedBy: 'user' });
+    expect(cancelSubscription).toHaveBeenCalledWith({ providerSubscriptionId: newPspId });
+    expect(await prisma.user.findUnique({ where: { id: mine.userId } })).toBeNull();
+  });
+
+  it('quem só tinha a linha do plano gratuito não recebe aviso de assinatura cancelada', async () => {
+    const mine = await fullUser('g', '5555');
+    await prisma.subscription.deleteMany({ where: { userId: mine.userId } });
+    await prisma.subscription.create({
+      data: { userId: mine.userId, planId, status: 'active', provider: null },
+    });
+
+    await service().execute(mine.userId, { requestedBy: 'user' });
+
+    expect(sendAccountDeleted).toHaveBeenCalledWith(
+      expect.objectContaining({ hadSubscription: false }),
+    );
+    expect(cancelSubscription).not.toHaveBeenCalled();
+  });
+
+  it('o nome do titular em texto livre do PSP também sai do que fica retido', async () => {
+    const mine = await fullUser('n', '4444');
+    await prisma.user.update({
+      where: { id: mine.userId },
+      data: { name: 'Maria Aparecida Souza' },
+    });
+    await prisma.paymentWebhookEvent.update({
+      where: { id: mine.linkedEvent.id },
+      data: {
+        sanitizedPayload: { payment: { description: 'Zeloo - Maria Aparecida Souza' } },
+        lastError: 'falha ao cobrar Maria Aparecida Souza',
+      },
+    });
+
+    await service().execute(mine.userId, { requestedBy: 'user' });
+
+    const event = await prisma.paymentWebhookEvent.findUniqueOrThrow({
+      where: { id: mine.linkedEvent.id },
+    });
+    expect(JSON.stringify(event)).not.toContain('Maria Aparecida');
   });
 });

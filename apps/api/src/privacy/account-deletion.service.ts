@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -187,7 +188,7 @@ export class AccountDeletionService {
         name: true,
         phone: true,
         individualProfile: { select: { cpf: true } },
-        businessProfile: { select: { cnpj: true } },
+        businessProfile: { select: { cnpj: true, companyName: true, tradeName: true } },
         whatsappContacts: { select: { phoneNumber: true } },
         subscriptions: {
           select: {
@@ -206,12 +207,14 @@ export class AccountDeletionService {
     const subscriptionIds = user.subscriptions.map((sub) => sub.id);
 
     // 1. Asaas primeiro. Se não cancelar, nada local foi tocado.
+    const canceledAtProvider = new Set<string>();
     for (const sub of ours) {
       if (!sub.providerSubscriptionId || !LIVE_STATUSES.includes(sub.status)) continue;
       try {
         await this.provider.cancelSubscription({
           providerSubscriptionId: sub.providerSubscriptionId,
         });
+        canceledAtProvider.add(sub.providerSubscriptionId);
       } catch (error) {
         if (error instanceof PaymentProviderError) {
           throw new ServiceUnavailableException(
@@ -232,6 +235,10 @@ export class AccountDeletionService {
       digits(user.individualProfile?.cpf),
       user.businessProfile?.cnpj ?? '',
       digits(user.businessProfile?.cnpj),
+      // Nome em texto livre (descrição da cobrança, mensagem de erro do PSP).
+      user.name,
+      user.businessProfile?.companyName ?? '',
+      user.businessProfile?.tradeName ?? '',
       ...user.whatsappContacts.flatMap((contact) => [
         contact.phoneNumber,
         digits(contact.phoneNumber),
@@ -240,71 +247,113 @@ export class AccountDeletionService {
     const hashes = this.phoneHashes(user.phone, user.whatsappContacts);
 
     // 2. Transação única.
-    const done = await this.prisma.$transaction(async (tx) => {
-      // O processador de webhook trava a assinatura do mesmo jeito: um aviso do
-      // PSP que chega no meio da exclusão espera, e depois só registra a cobrança.
-      for (const id of [...subscriptionIds].sort()) await lockSubscription(tx, id);
+    const done = await this.prisma
+      .$transaction(async (tx) => {
+        // O processador de webhook trava a assinatura do mesmo jeito: um aviso do
+        // PSP que chega no meio da exclusão espera, e depois só registra a cobrança.
+        for (const id of [...subscriptionIds].sort()) await lockSubscription(tx, id);
 
-      // a. Cobrança: cancelar localmente o que ainda cobrava e deixar a trilha.
-      const live = user.subscriptions.filter((sub) => LIVE_STATUSES.includes(sub.status));
-      for (const sub of live) {
-        await tx.subscription.update({
-          where: { id: sub.id },
-          data: {
-            status: SubscriptionStatus.canceled,
-            canceledAt: new Date(),
-            cancelAtPeriodEnd: false,
-          },
+        // A leitura de antes do PSP pode estar velha: um webhook pode ter ativado
+        // uma assinatura `pending` (e gravado o id do PSP) ou uma nova ter sido
+        // criada nesse intervalo. Reler já com as linhas travadas; se há algo vivo
+        // que o laço do PSP não viu, abortar (a transação desfaz) e deixar tentar
+        // de novo, em vez de apagar o usuário com uma assinatura cobrando.
+        const current = await tx.subscription.findMany({
+          where: { userId: user.id },
+          select: { id: true, status: true, provider: true, providerSubscriptionId: true },
         });
-        await this.subscriptionAudit.record(
-          {
-            subscriptionId: sub.id,
-            action: 'account_deleted',
-            previousStatus: sub.status,
-            newStatus: SubscriptionStatus.canceled,
-            actor: `privacy:${options.requestedBy}`,
-            reason: 'exclusão de conta a pedido do titular',
-          },
-          tx,
+        const known = new Set(subscriptionIds);
+        const unseen = current.some(
+          (sub) =>
+            !known.has(sub.id) ||
+            (sub.provider === this.provider.name &&
+              LIVE_STATUSES.includes(sub.status) &&
+              !!sub.providerSubscriptionId &&
+              !canceledAtProvider.has(sub.providerSubscriptionId)),
         );
-      }
+        if (unseen) {
+          throw new ConflictException(
+            'A assinatura mudou durante a exclusão. Nenhum dado foi excluído; tente de novo.',
+          );
+        }
 
-      // b. Dado pessoal fora do que a lei manda reter.
-      const webhookEventsScrubbed = await this.scrubBilling(tx, {
-        subscriptionIds,
-        providerRefs: user.subscriptions.flatMap((sub) =>
-          [sub.providerSubscriptionId, sub.providerCustomerId].filter((id): id is string => !!id),
-        ),
-        userId: user.id,
-        identifiers,
+        // a. Cobrança: cancelar localmente o que ainda cobrava e deixar a trilha.
+        const live = current.filter((sub) => LIVE_STATUSES.includes(sub.status));
+        for (const sub of live) {
+          await tx.subscription.update({
+            where: { id: sub.id },
+            data: {
+              status: SubscriptionStatus.canceled,
+              canceledAt: new Date(),
+              cancelAtPeriodEnd: false,
+            },
+          });
+          await this.subscriptionAudit.record(
+            {
+              subscriptionId: sub.id,
+              action: 'account_deleted',
+              previousStatus: sub.status,
+              newStatus: SubscriptionStatus.canceled,
+              actor: `privacy:${options.requestedBy}`,
+              reason: 'exclusão de conta a pedido do titular',
+            },
+            tx,
+          );
+        }
+
+        // b. Dado pessoal fora do que a lei manda reter.
+        const webhookEventsScrubbed = await this.scrubBilling(tx, {
+          subscriptionIds,
+          providerRefs: user.subscriptions.flatMap((sub) =>
+            [sub.providerSubscriptionId, sub.providerCustomerId].filter((id): id is string => !!id),
+          ),
+          userId: user.id,
+          identifiers,
+        });
+
+        // c. WhatsApp e IA: SetNull, o banco não leva sozinho. A conversa é apagada
+        // por `userId`, e não só pela cascata do contato: o contato pode ter mudado
+        // de dono e a conversa ficar sob outro.
+        const conversations = await tx.aiConversation.deleteMany({ where: { userId: user.id } });
+        // Todos os contatos do usuário, inclusive os revogados: um revogado ainda
+        // guarda o telefone (único) e travaria um novo cadastro com o mesmo número.
+        const contacts = await tx.whatsappContact.deleteMany({ where: { userId: user.id } });
+        const failed =
+          hashes.length > 0
+            ? await tx.opsFailedMessage.deleteMany({ where: { phoneHash: { in: hashes } } })
+            : { count: 0 };
+
+        const payments = await tx.payment.count({ where: { userId: user.id } });
+
+        // d. O usuário. A cascata leva o resto; subscriptions e payments ficam, com
+        // user_id nulo.
+        await tx.user.delete({ where: { id: user.id } });
+
+        return {
+          webhookEventsScrubbed,
+          conversationsDeleted: conversations.count,
+          whatsappContactsDeleted: contacts.count,
+          failedMessagesDeleted: failed.count,
+          paymentsRetained: payments,
+          subscriptionsCanceled: live.length,
+          hadPaidSubscription: live.some((sub) => sub.provider !== null),
+        };
+      }, DELETION_TX_OPTIONS)
+      .catch((error: unknown) => {
+        // O Asaas já cancelou (não há como desfazer): a conta segue intacta e as
+        // assinaturas locais ainda parecem vivas, até a reconciliação as fechar.
+        // Fica o rastro para quem investigar.
+        if (canceledAtProvider.size > 0) {
+          this.logger.error(
+            `account_deletion_failed_after_provider_cancel ${JSON.stringify({
+              userId: user.id,
+              canceledAtProvider: [...canceledAtProvider],
+              error: (error as Error).message,
+            })}`,
+          );
+        }
+        throw error;
       });
-
-      // c. WhatsApp e IA: SetNull, o banco não leva sozinho. A conversa é apagada
-      // por `userId`, e não só pela cascata do contato: o contato pode ter mudado
-      // de dono e a conversa ficar sob outro.
-      const conversations = await tx.aiConversation.deleteMany({ where: { userId: user.id } });
-      // Todos os contatos do usuário, inclusive os revogados: um revogado ainda
-      // guarda o telefone (único) e travaria um novo cadastro com o mesmo número.
-      const contacts = await tx.whatsappContact.deleteMany({ where: { userId: user.id } });
-      const failed =
-        hashes.length > 0
-          ? await tx.opsFailedMessage.deleteMany({ where: { phoneHash: { in: hashes } } })
-          : { count: 0 };
-
-      const payments = await tx.payment.count({ where: { userId: user.id } });
-
-      // d. O usuário. A cascata leva o resto; subscriptions e payments ficam, com
-      // user_id nulo.
-      await tx.user.delete({ where: { id: user.id } });
-
-      return {
-        webhookEventsScrubbed,
-        conversationsDeleted: conversations.count,
-        whatsappContactsDeleted: contacts.count,
-        failedMessagesDeleted: failed.count,
-        paymentsRetained: payments,
-      };
-    }, DELETION_TX_OPTIONS);
 
     // 3. Melhor esforço, depois do commit.
     let providerCustomersDeleted = 0;
@@ -329,7 +378,7 @@ export class AccountDeletionService {
       await this.mail.sendAccountDeleted({
         to: user.email,
         name: user.name,
-        hadSubscription: subscriptionIds.length > 0,
+        hadSubscription: done.hadPaidSubscription,
       });
       emailSent = true;
     } catch (error) {
@@ -341,8 +390,7 @@ export class AccountDeletionService {
     const result: DeletionResult = {
       userId: user.id,
       requestedBy: options.requestedBy,
-      subscriptionsCanceled: user.subscriptions.filter((sub) => LIVE_STATUSES.includes(sub.status))
-        .length,
+      subscriptionsCanceled: done.subscriptionsCanceled,
       paymentsRetained: done.paymentsRetained,
       webhookEventsScrubbed: done.webhookEventsScrubbed,
       whatsappContactsDeleted: done.whatsappContactsDeleted,

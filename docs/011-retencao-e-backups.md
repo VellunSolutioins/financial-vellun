@@ -127,6 +127,13 @@ Prova de que a exclusão aconteceu: o log estruturado `account_deleted` e o regi
   são achados; os que o citam são religados e saem pela retenção.
 - **Redis do agente** (`conv:`, `group:`, `buffer:`, `quota:ai:`): ainda não purgado. É a
   fase 3.4 do plano; os TTLs serão conferidos nela.
+- Nome em texto livre do PSP: sai quando tem 8 caracteres ou mais e bate com o nome
+  cadastrado; um nome curto ou escrito de outro jeito pode ficar numa descrição ou mensagem
+  de erro retida. Os campos de nome, e-mail, documento, telefone e endereço saem sempre.
+- Checkout ainda não pago na hora da exclusão: o PSP não tem como ser avisado antes de
+  conhecer a assinatura. Se ele for pago depois, a primeira cobrança paga manda cancelar a
+  assinatura no Asaas (`ChargeSyncService.orphanCancellation`), e a cobrança fica registrada
+  sem dono. A cobrança dessa primeira vez ainda acontece.
 - Backups: a exclusão não alcança cópias já feitas; elas expiram pelo prazo da tabela de
   backups acima.
 - Mídia de comprovantes: o sistema não grava a imagem fora do Postgres (ela só passa pelo

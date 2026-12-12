@@ -172,7 +172,9 @@ export class ChargeSyncService {
       await this.payments.upsertFromProvider(record, tx);
     }
 
-    const refunded = this.refundCancellation(sub, charge, decision, source);
+    const refunded =
+      this.refundCancellation(sub, charge, decision, source) ??
+      this.orphanCancellation(sub, charge, decision, source);
     const superseded = await this.olderLiveSubscriptions(tx, sub, charge, decision, source);
 
     return {
@@ -357,8 +359,8 @@ export class ChargeSyncService {
     // avisos dela — estorno, contestação, uma cobrança paga depois do cancelamento.
     // A cobrança continua sendo registrada (é o que a retenção guarda), mas nada
     // mais acontece: não há conta para dar ou tirar acesso, e uma ativação
-    // reabriria uma assinatura sem dono. O cancelamento no PSP já foi feito na
-    // exclusão.
+    // reabriria uma assinatura sem dono. (Uma cobrança **paga** ainda manda
+    // cancelar a assinatura no PSP: ver `orphanCancellation`.)
     if (sub.userId === null) return none('recorded');
 
     // Estorno fica fora do atalho: a reconciliação pode ter registrado a
@@ -453,6 +455,26 @@ export class ChargeSyncService {
     // O id vem da cobrança quando a linha local ainda não foi vinculada — é o
     // caso do estorno da primeira cobrança.
     return canceled ? (charge.providerSubscriptionId ?? sub.providerSubscriptionId) : null;
+  }
+
+  /**
+   * Assinatura sem dono que ainda gera cobrança paga no PSP: cancelar lá.
+   *
+   * A exclusão cancela no PSP o que conhece, mas uma assinatura `pending` ainda
+   * não tem o id do PSP: se o checkout é pago depois da exclusão (ou no mesmo
+   * instante), o PSP cria a assinatura e passaria a cobrar todo mês de uma conta
+   * que não existe. É a primeira cobrança paga que revela o id. Cancelar de novo
+   * o que já foi cancelado é inofensivo.
+   */
+  private orphanCancellation(
+    sub: SubscriptionWithPlan,
+    charge: ProviderPayment,
+    decision: Decision,
+    source: ChargeSource,
+  ): string | null {
+    if (source !== 'webhook' || sub.userId !== null) return null;
+    if (decision.status !== PaymentStatus.paid) return null;
+    return charge.providerSubscriptionId ?? sub.providerSubscriptionId;
   }
 
   private recordOf(
