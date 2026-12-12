@@ -4,6 +4,7 @@ import { MailTemplate, MetricsService } from '../observability/metrics.service';
 import { MAIL_TRANSPORT } from './mail-transport';
 import type { MailDelivery, MailMessage, MailTransport } from './mail-transport';
 import { EmailChangedMail, emailChangedMessage } from './email-changed.template';
+import { AccountDeletedMail, accountDeletedMessage } from './account-deleted.template';
 import { RefundRequestedMail, refundRequestedMessage } from './refund-requested.template';
 import { PasswordChangedMail, passwordChangedMessage } from './password-changed.template';
 import { PasswordResetMail, passwordResetMessage } from './password-reset.template';
@@ -33,6 +34,10 @@ export class MailService {
 
   sendRefundRequested(mail: RefundRequestedMail): Promise<void> {
     return this.deliver('refund_requested', refundRequestedMessage(mail));
+  }
+
+  sendAccountDeleted(mail: AccountDeletedMail): Promise<void> {
+    return this.deliver('account_deleted', accountDeletedMessage(mail));
   }
 
   private async deliver(template: MailTemplate, message: MailMessage): Promise<void> {

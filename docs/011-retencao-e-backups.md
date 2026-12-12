@@ -7,19 +7,20 @@ Origem: etapa S4 do [plano de segurança](plans/012-plano-implementacao-seguranc
 
 ## O que é guardado e por quanto tempo
 
-| Dado                               | Onde                                                        | Retenção                              | Como é aplicada                                                                                         |
-| ---------------------------------- | ----------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Texto das mensagens do WhatsApp    | `ai_messages.content`                                       | 90 dias (`AI_CONTENT_RETENTION_DAYS`) | Job diário às 4h substitui o texto por `[conteúdo removido por retenção]`; a linha permanece            |
-| Texto que originou uma extração    | `ai_extracted_transactions.raw_input`                       | 90 dias (a mesma variável)            | Mesmo job                                                                                               |
-| Leitura de comprovante (terceiros) | `ai_extracted_transactions.extracted_payload.receipt`       | 90 dias (a mesma variável)            | Mesmo job remove a chave `receipt` do JSON (nomes e documentos mascarados); o resto do payload fica     |
-| Falhas do pipeline                 | `ops_failed_messages`                                       | `retention_until` da própria linha    | Job diário às 3h apaga a linha                                                                          |
-| Links de redefinição de senha      | `password_reset_tokens` (só o hash)                         | Até 1 hora                            | Apagado ao redefinir, ao pedir outro link ou ao trocar senha/e-mail; job diário às 4h apaga os vencidos |
-| Links "Não fui eu" (e-mail antigo) | `email_change_revert_tokens` (hash do link + e-mail antigo) | Até 7 dias                            | Apagado ao ser usado (com os outros da conta); job diário às 4h apaga os vencidos                       |
-| Sessões de login (IP, navegador)   | `user_sessions`                                             | 30 dias depois de encerrada           | Job diário às 4h apaga as revogadas ou vencidas há mais de 30 dias; sessão ativa nunca sai              |
-| Eventos de login (IP, navegador)   | `user_security_events` (`login`, `login_failed`)            | 30 dias                               | Job diário às 4h apaga os mais antigos                                                                  |
-| Trilha de mudanças de identidade   | `user_security_events` (demais tipos)                       | Sem expurgo                           | Append-only: só sai junto com a conta                                                                   |
-| Trilha de operações                | `ops_audit_log`                                             | Sem expurgo                           | Append-only                                                                                             |
-| Lançamentos, contas, categorias    | tabelas do produto                                          | Enquanto a conta existir              | Exclusão de conta (LGPD)                                                                                |
+| Dado                               | Onde                                                        | Retenção                              | Como é aplicada                                                                                           |
+| ---------------------------------- | ----------------------------------------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Texto das mensagens do WhatsApp    | `ai_messages.content`                                       | 90 dias (`AI_CONTENT_RETENTION_DAYS`) | Job diário às 4h substitui o texto por `[conteúdo removido por retenção]`; a linha permanece              |
+| Texto que originou uma extração    | `ai_extracted_transactions.raw_input`                       | 90 dias (a mesma variável)            | Mesmo job                                                                                                 |
+| Leitura de comprovante (terceiros) | `ai_extracted_transactions.extracted_payload.receipt`       | 90 dias (a mesma variável)            | Mesmo job remove a chave `receipt` do JSON (nomes e documentos mascarados); o resto do payload fica       |
+| Falhas do pipeline                 | `ops_failed_messages`                                       | `retention_until` da própria linha    | Job diário às 3h apaga a linha                                                                            |
+| Links de redefinição de senha      | `password_reset_tokens` (só o hash)                         | Até 1 hora                            | Apagado ao redefinir, ao pedir outro link ou ao trocar senha/e-mail; job diário às 4h apaga os vencidos   |
+| Links "Não fui eu" (e-mail antigo) | `email_change_revert_tokens` (hash do link + e-mail antigo) | Até 7 dias                            | Apagado ao ser usado (com os outros da conta); job diário às 4h apaga os vencidos                         |
+| Sessões de login (IP, navegador)   | `user_sessions`                                             | 30 dias depois de encerrada           | Job diário às 4h apaga as revogadas ou vencidas há mais de 30 dias; sessão ativa nunca sai                |
+| Eventos de login (IP, navegador)   | `user_security_events` (`login`, `login_failed`)            | 30 dias                               | Job diário às 4h apaga os mais antigos                                                                    |
+| Trilha de mudanças de identidade   | `user_security_events` (demais tipos)                       | Sem expurgo                           | Append-only: só sai junto com a conta                                                                     |
+| Trilha de operações                | `ops_audit_log`                                             | Sem expurgo                           | Append-only                                                                                               |
+| Lançamentos, contas, categorias    | tabelas do produto                                          | Enquanto a conta existir              | Exclusão de conta (LGPD)                                                                                  |
+| Cobrança de conta excluída         | `subscriptions`, `payments`, `payment_webhook_events`       | 5 anos (provisório, ver abaixo)       | Sem dono (`user_id` nulo) e sem dado pessoal; `BillingRetentionService` apaga às 4h o que passou do prazo |
 
 **Por que o texto some e a linha fica:** o lançamento criado já vive em
 `transactions`, e o contexto que o agente usa é de dias. Manter a linha preserva
@@ -85,10 +86,48 @@ qualquer mudança de plano ou de instância no Railway.
 
 ## Exclusão de conta (LGPD)
 
-O plano está em [docs/plans/008-account-deletion-lgpd-plan.md](plans/008-account-deletion-lgpd-plan.md).
-Dois pontos que a S4 fixou e que a implementação precisa respeitar:
+Implementada em `apps/api/src/privacy/` (`AccountDeletionService`), conforme o
+[plano 022](plans/022-pendencias-operacionais-cobranca.md), que substitui a
+[008](plans/008-account-deletion-lgpd-plan.md). Ordem de `execute`:
+
+1. **Asaas primeiro, fora da transação:** cancela as assinaturas vivas. Se falhar,
+   aborta e nada local foi tocado.
+2. **Transação única:** cancela as assinaturas localmente (com um registro em
+   `subscription_audits`, ação `account_deleted`), tira o dado pessoal dos payloads de
+   webhook e das auditorias, apaga conversas de IA, contatos de WhatsApp e mensagens
+   com falha (pelo hash do telefone) e, por fim, o `User`. A cascata leva o resto.
+3. **Melhor esforço:** apaga o cliente no Asaas e envia o e-mail de confirmação ao
+   endereço capturado antes da exclusão. Falha aqui não desfaz a exclusão.
+
+Prova de que a exclusão aconteceu: o log estruturado `account_deleted` e o registro
+`account_deleted` em `subscription_audits`.
 
 - `user_security_events` sai junto com a conta (cascata a partir de `users`); o
-  trigger recusa alteração e `TRUNCATE`, mas não a exclusão em cascata.
-- O conteúdo das mensagens antigas já terá sido expurgado pela retenção, então a
-  exclusão lida com um volume menor de dado pessoal.
+  trigger recusa alteração e `TRUNCATE`, mas não a exclusão em cascata (provado em
+  teste de integração).
+- **Cobrança retida:** `subscriptions.user_id` e `payments.user_id` viram nulos
+  (`SetNull`). O registro fica sem nome, e-mail, documento, telefone e sem o id do
+  usuário; ficam os ids do Asaas (`cus_…`, `sub_…`, `pay_…`), que casam o registro com a
+  nota fiscal e o extrato e sozinhos não identificam ninguém. Um aviso tardio do PSP
+  sobre uma assinatura sem dono só registra a cobrança: não reativa nem cancela nada.
+- **Prazo provisório:** `billingRetentionYears = 5`, assumido em 12/12/2026 sem
+  confirmação de contador ou advogado. Para mudar, ajustar `BILLING_POLICY` e
+  `privacy.constants.ts` (o compilador acusa se os dois divergirem).
+- **Retenção:** `BillingRetentionService` só toca registro **sem dono**. O prazo conta do
+  último evento de cobrança, não da exclusão da conta. A cobrança de quem tem conta
+  nunca é apagada por ele.
+- **Completude:** `account-data-classification.spec.ts` lê o schema e falha se surgir
+  tabela ligada ao usuário sem tratamento declarado em `account-data-classification.ts`.
+
+**O que continua fora da exclusão (de propósito):**
+
+- `ops_audit_log` (append-only) guarda o id do alvo e as justificativas dos operadores.
+- `subscription_exemptions` é telefone de sócio/equipe, não de cliente.
+- Eventos de webhook que nunca foram ligados a uma assinatura e não citam o usuário não
+  são achados; os que o citam são religados e saem pela retenção.
+- **Redis do agente** (`conv:`, `group:`, `buffer:`, `quota:ai:`): ainda não purgado. É a
+  fase 3.4 do plano; os TTLs serão conferidos nela.
+- Backups: a exclusão não alcança cópias já feitas; elas expiram pelo prazo da tabela de
+  backups acima.
+- Mídia de comprovantes: o sistema não grava a imagem fora do Postgres (ela só passa pelo
+  modelo de visão), então não há arquivo a apagar.

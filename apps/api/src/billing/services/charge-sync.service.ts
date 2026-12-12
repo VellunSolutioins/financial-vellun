@@ -243,6 +243,8 @@ export class ChargeSyncService {
   ): Promise<Array<{ id: string; providerSubscriptionId: string }>> {
     if (source !== 'webhook' || decision.status !== PaymentStatus.paid) return [];
     if (decision.outcome === 'superseded') return [];
+    // `where: { userId: null }` casaria TODA assinatura anonimizada: sem dono não há "anteriores".
+    if (sub.userId === null) return [];
     const active =
       decision.effect.kind === 'activate' ||
       (decision.effect.kind === 'none' && sub.status === SubscriptionStatus.active);
@@ -351,6 +353,14 @@ export class ChargeSyncService {
       effect: { kind: 'none' },
     });
 
+    // Assinatura anonimizada (conta excluída, `userId` nulo): ainda chegam
+    // avisos dela — estorno, contestação, uma cobrança paga depois do cancelamento.
+    // A cobrança continua sendo registrada (é o que a retenção guarda), mas nada
+    // mais acontece: não há conta para dar ou tirar acesso, e uma ativação
+    // reabriria uma assinatura sem dono. O cancelamento no PSP já foi feito na
+    // exclusão.
+    if (sub.userId === null) return none('recorded');
+
     // Estorno fica fora do atalho: a reconciliação pode ter registrado a
     // cobrança como estornada sem cancelar (`held`), e o aviso do webhook
     // chegando depois ainda precisa revogar o acesso. Não há risco em
@@ -434,6 +444,8 @@ export class ChargeSyncService {
     source: ChargeSource,
   ): string | null {
     if (source !== 'webhook' || decision.status !== PaymentStatus.refunded) return null;
+    // Conta excluída: a assinatura já foi cancelada no PSP pela exclusão.
+    if (sub.userId === null) return null;
     if (decision.outcome === 'superseded') return null;
 
     const canceled =

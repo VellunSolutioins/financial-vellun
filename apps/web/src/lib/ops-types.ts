@@ -341,7 +341,9 @@ export interface OpsBillingPayment {
   withinRefundWindow: boolean | null;
   planName: string | null;
   subscriptionStatus: string | null;
-  /** Mascarados, a não ser para quem tem permissão de dado sensível. */
+  /** `null`: a conta foi excluída; só resta o registro de cobrança, sem dono. */
+  userId: string | null;
+  /** Mascarados, a não ser para quem tem permissão de dado sensível. Conta excluída: "(conta excluída)". */
   userEmail: string;
   userName: string;
   refundRequested: boolean;
@@ -357,4 +359,6 @@ export interface OpsRefundResult {
   withinRefundWindow: boolean | null;
   cancelsSubscription: boolean | null;
   emailSent: boolean;
+  /** Conta excluída: não havia a quem avisar, e isso não é falha. */
+  accountDeleted: boolean;
 }

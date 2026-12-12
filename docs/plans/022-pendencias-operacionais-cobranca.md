@@ -190,6 +190,13 @@ Reter por 5 anos só é verdade se algo apaga depois. Novo `BillingRetentionServ
 - **Teste:** com o relógio simulado, registro anônimo de 5 anos e 1 dia sai, de 4 anos e 11 meses fica, e o de usuário ativo nunca sai.
 - **Texto:** só depois que este job estiver no ar a Privacidade passa de "pelo prazo que a lei exige" para "por 5 anos" (junto do PR 6). O texto não promete o que o código ainda não faz.
 
+**Como ficou (PR 5, fases 3.1 e 3.5):** `AccountDeletionService` (`preview` e `execute`), migration `billing_retained_without_user`, `BillingRetentionService`, e-mail `account-deleted`, testes de integração (usuário completo, conversa sob contato de outro usuário, falha do Asaas aborta, falha de e-mail não desfaz, aviso tardio do PSP, retenção com relógio simulado) e teste de completude do schema. Detalhes e o que ficou fora da exclusão em [011](../011-retencao-e-backups.md#exclusão-de-conta-lgpd). Pontos que o plano não previa:
+
+- O vínculo `subscription_id` do evento de webhook é `SetNull`: a retenção apaga os **eventos antes da assinatura**, senão eles ficam órfãos.
+- Aviso tardio do PSP sobre assinatura sem dono: registra a cobrança e nada mais (sem reativar, sem cancelar no Asaas).
+- Reembolso de conta excluída continua possível dentro dos 7 dias; o painel mostra "(conta excluída)" e não há e-mail a enviar (`accountDeleted: true`).
+- Ficam para o PR 6: telas, exportação, script de último recurso e o ajuste do texto para "5 anos". Fica para o PR 7: Redis.
+
 **Aceite da fase:**
 
 - um usuário completo (lançamentos, cartão, fatura, WhatsApp, IA, assinatura no sandbox) é excluído e não sobra nada com o seu `userId` ou telefone;

@@ -70,7 +70,11 @@ integration('webhook de billing: uma transação por evento (PostgreSQL)', () =>
   afterAll(async () => {
     if (!prisma) return;
     await prisma.paymentWebhookEvent.deleteMany({ where: { id: { in: eventIds } } });
-    // Assinaturas, pagamentos e auditoria saem em cascata com o usuário.
+    // Cobrança não sai mais com o usuário (fica sem dono, para a retenção): apagar à mão.
+    if (userId) {
+      await prisma.payment.deleteMany({ where: { userId } });
+      await prisma.subscription.deleteMany({ where: { userId } });
+    }
     if (userId) await prisma.user.deleteMany({ where: { id: userId } });
     if (planId) await prisma.plan.deleteMany({ where: { id: planId } });
     await prisma.$disconnect();
