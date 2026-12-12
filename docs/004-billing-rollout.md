@@ -35,6 +35,7 @@ BILLING_ENFORCEMENT_ENABLED=false  # soft launch: não bloqueia ninguém
 
 Antes do estágio 5: conta Asaas homologada, `ASAAS_API_KEY`/`ASAAS_WEBHOOK_TOKEN`
 de produção, preços finais no seed, e os itens jurídicos/PCI/fiscais do Prompt 0.
+O status de cada um está em [018-checklist-go-live-billing.md](018-checklist-go-live-billing.md).
 
 ## Monitoramento
 

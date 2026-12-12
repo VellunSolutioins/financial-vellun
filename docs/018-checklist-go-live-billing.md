@@ -1,0 +1,58 @@
+# Checklist de go-live da cobrança (jurídico, fiscal, PCI)
+
+Data: 12/12/2026. Fecha o "Prompt 0" do [plano 005](plans/005-payment-gateway-execution-plan.md#L32), os
+itens que não são código e que o [rollout](004-billing-rollout.md) lista como pré-requisito de produção.
+
+> Não é parecer jurídico. Os textos publicados foram redigidos a partir do que o sistema faz hoje e
+> precisam de revisão de um advogado. A parte fiscal precisa de um contador.
+
+## O que já foi feito
+
+| Item                                       | Onde                                                                                 |
+| ------------------------------------------ | ------------------------------------------------------------------------------------ |
+| Termos com preço, renovação, cancelamento  | [termos/page.tsx](../apps/web/src/app/termos/page.tsx)                               |
+| Direito de arrependimento (7 dias)         | Termos, seção "Arrependimento e reembolso"                                           |
+| Identificação do fornecedor                | Termos e Privacidade (razão social, CNPJ, endereço, telefone, a partir de `COMPANY`) |
+| Encarregado (DPO) e canal de titular       | Privacidade, seção 1 e "Como exercer os seus direitos" (`contato@zeloo.app.br`)      |
+| Base legal por finalidade                  | Privacidade, "Para que usamos e em que base legal"                                   |
+| Prestadores nomeados, dados fora do Brasil | Privacidade, "Compartilhamento de dados" e "Dados fora do Brasil"                    |
+| Prazos de retenção                         | Privacidade, "Por quanto tempo guardamos" (espelha [011](011-retencao-e-backups.md)) |
+| Comprovantes de terceiros e IA             | Privacidade, "Mensagens, comprovantes e inteligência artificial"                     |
+| Asaas em produção, webhook, dados de teste | Feito em 12/12/2026                                                                  |
+
+## Dependem de você (fora do código)
+
+| Item                           | O que fazer                                                                                                                                 | Status   |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| Caixa `contato@zeloo.app.br`   | Criar e monitorar. Os textos já prometem resposta em 15 dias.                                                                               | Pendente |
+| Revisão por advogado           | Levar Termos e Privacidade. Pontos a validar: arrependimento, reajuste com 30 dias de aviso, base legal, transferência internacional.       | Pendente |
+| NFS-e                          | Falar com o contador: enquadramento, município, emissão da nota. O recibo do Asaas não substitui a nota. O Asaas oferece emissão integrada. | Pendente |
+| DPA / suboperadores do Asaas   | Ler o que o Asaas diz sobre dados no contrato aceito na abertura da conta.                                                                  | Pendente |
+| DPA dos demais prestadores     | OpenAI, Meta, Resend, Railway, Grafana: confirmar região dos dados e termos de proteção de dados de cada um.                                | Pendente |
+| PCI DSS                        | Cenário esperado: SAQ A (checkout hospedado, sem cartão no Zeloo). Confirmar e guardar a evidência.                                         | Pendente |
+| Plano de resposta a incidentes | Escrever (detecção, contenção, notificação da ANPD e dos titulares em até 3 dias úteis). A Privacidade já promete essa comunicação.         | Pendente |
+| Backup do Postgres             | Preencher a tabela de [011](011-retencao-e-backups.md#backups) e fazer o primeiro ensaio de restauração.                                    | Pendente |
+
+**Valores assumidos até a confirmação** (plano 022): retenção da cobrança por 5 anos, em registro anônimo.
+Confirmar com contador/advogado e, se mudar, seguir a tabela "Valores provisórios" do plano.
+
+## Compromissos que os textos assumem e o sistema ainda não cumpre sozinho
+
+O plano para fechar todos está em [022-pendencias-operacionais-cobranca.md](plans/022-pendencias-operacionais-cobranca.md).
+
+Cada um precisa de um responsável humano ou de código antes de crescer a base de clientes:
+
+1. **Exclusão de conta por e-mail.** Não existe tela nem endpoint (só o [plano 008](plans/008-account-deletion-lgpd-plan.md)).
+   O texto diz que o pedido é por e-mail e que a exclusão ou anonimização é feita, preservando cobrança e fiscal.
+2. **Reembolso de 7 dias.** O código tem `refundPayment`, mas não há tela: é pedido por e-mail e feito por um operador.
+3. **Aviso de 30 dias antes de mudar o preço.** Não há envio automático desse aviso.
+4. **Preços escritos no texto dos Termos** (R$ 49,90 e R$ 499,00). Vêm do seed. Se mudar o preço de um plano,
+   mudar também a seção "Planos, preço e pagamento" e a data de atualização.
+5. **Cancelamento.** Feito em Minha Conta, Assinatura; vale ao fim do período pago (`BillingService.cancel`).
+6. **Carência de 3 dias** em cobrança recusada (`GRACE_DAYS`). Se mudar a constante, mudar o texto.
+
+## Ordem sugerida
+
+1. Antes de divulgar para clientes pagantes: caixa de e-mail, revisão do advogado, conversa com o contador sobre NFS-e.
+2. Logo depois: DPAs, SAQ A, plano de incidentes.
+3. Em seguida: exclusão de conta (plano 008) e aviso de reajuste.

@@ -1,6 +1,6 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { SubscriptionStatus } from '@prisma/client';
+import { BillingInterval, SubscriptionStatus } from '@prisma/client';
 
 import { webUrl } from '../common/web-url.util';
 import { PrismaService } from '../prisma/prisma.service';
@@ -33,6 +33,14 @@ const CANCELABLE_STATUSES: SubscriptionStatus[] = [
 
 type CurrentSubscription = Awaited<ReturnType<SubscriptionAccessService['currentSubscription']>>;
 
+/** Plano como a página pública o lê. `price` em string com duas casas. */
+export interface PublicPlanView {
+  name: string;
+  price: string;
+  currency: string;
+  interval: BillingInterval;
+}
+
 /** O que do cadastro vai para o PSP ao criar o cliente. */
 interface BillingProfile {
   phone: string | null;
@@ -58,6 +66,21 @@ export class BillingService {
 
   listPlans() {
     return this.subscriptions.getActivePlans();
+  }
+
+  /**
+   * Planos à venda como a página pública (Termos de Serviço) os mostra: os mesmos
+   * que a tela de assinatura oferece, **só com o que o visitante precisa ler**.
+   * Nada de id, código, descrição interna ou recursos do plano.
+   */
+  async listPublicPlans(): Promise<PublicPlanView[]> {
+    const plans = await this.subscriptions.getActivePlans();
+    return plans.map((plan) => ({
+      name: plan.name,
+      price: plan.price.toFixed(2),
+      currency: plan.currency,
+      interval: plan.interval,
+    }));
   }
 
   /** Estado comercial atual do usuário, incluindo a regra de acesso. */

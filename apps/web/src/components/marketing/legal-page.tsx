@@ -8,6 +8,8 @@ import { container, focusRing, textLink } from './styles';
 export interface LegalSection {
   title: string;
   paragraphs: string[];
+  /** Lista exibida depois dos parágrafos (prazos, direitos, prestadores…). */
+  items?: string[];
 }
 
 interface LegalPageProps {
@@ -76,6 +78,13 @@ export function LegalPage({ title, updatedAt, sections }: LegalPageProps) {
                   {paragraph}
                 </p>
               ))}
+              {section.items && (
+                <ul className="mt-3 list-disc space-y-2 pl-5 text-base leading-relaxed text-ink-muted marker:text-ink-muted/60">
+                  {section.items.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              )}
             </section>
           ))}
 

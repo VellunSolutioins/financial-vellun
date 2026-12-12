@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { BillingController } from './billing.controller';
+import { BillingPublicController } from './billing-public.controller';
 import { BillingService } from './billing.service';
 import { BillingWebhookController } from './billing-webhook.controller';
 import { ReconciliationService } from './reconciliation.service';
@@ -23,7 +24,7 @@ import { WebhookProcessor } from './webhook/webhook.processor';
  * `PAYMENT_PROVIDER` (hoje só o Asaas), único autorizado a falar com o PSP.
  */
 @Module({
-  controllers: [BillingController, BillingWebhookController],
+  controllers: [BillingController, BillingPublicController, BillingWebhookController],
   providers: [
     BillingService,
     SubscriptionStateService,
