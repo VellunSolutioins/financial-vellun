@@ -99,8 +99,9 @@ Implementada em `apps/api/src/privacy/` (`AccountDeletionService`), conforme o
 3. **Melhor esforço:** apaga o cliente no Asaas e envia o e-mail de confirmação ao
    endereço capturado antes da exclusão. Falha aqui não desfaz a exclusão.
 
-Prova de que a exclusão aconteceu: o log estruturado `account_deleted` e o registro
-`account_deleted` em `subscription_audits`.
+Prova de que a exclusão aconteceu: o log estruturado `account_deleted` (segue a retenção
+do provedor de logs). Quando havia assinatura viva, há também o registro `account_deleted`
+em `subscription_audits`, que sobrevive à conta.
 
 - `user_security_events` sai junto com a conta (cascata a partir de `users`); o
   trigger recusa alteração e `TRUNCATE`, mas não a exclusão em cascata (provado em

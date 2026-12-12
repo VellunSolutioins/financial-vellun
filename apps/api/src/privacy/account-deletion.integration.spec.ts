@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 
-import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import {
@@ -681,5 +681,63 @@ integration('exclusão de conta (PostgreSQL)', () => {
       where: { id: mine.linkedEvent.id },
     });
     expect(JSON.stringify(event)).not.toContain('Maria Aparecida');
+  });
+  it('telefone entregue sem o nono dígito: a mensagem com falha também sai', async () => {
+    const mine = await fullUser('v', '3333');
+    // O cadastro tem o celular com 9 dígitos; a Meta entregou sem o primeiro 9.
+    const digits = mine.phone.replace(/\D/g, ''); // 41 99999 3333
+    const legacy = `+55${digits.slice(0, 2)}${digits.slice(3)}`;
+    const failed = await prisma.opsFailedMessage.create({
+      data: {
+        dedupeKey: randomUUID(),
+        source: 'whatsapp_inbound',
+        sourceQueue: 'q',
+        routingKey: 'r',
+        errorType: 'x',
+        errorMessage: 'x',
+        attempts: 1,
+        payload: { phone: legacy, text: 'oi' },
+        phoneHash: hashPhone(legacy),
+        failedAt: new Date(),
+        retentionUntil: new Date(Date.now() + 86_400_000),
+      },
+    });
+
+    await service().execute(mine.userId, { requestedBy: 'user' });
+
+    expect(await prisma.opsFailedMessage.count({ where: { id: failed.id } })).toBe(0);
+  });
+
+  it('o motivo da recusa, texto do PSP, perde o dado pessoal na assinatura retida', async () => {
+    const mine = await fullUser('m', '2222');
+    await prisma.subscription.update({
+      where: { id: mine.subscription.id },
+      data: {
+        lastPaymentFailureAt: new Date(),
+        lastPaymentFailureReason: `Cartão de ${mine.email} recusado`,
+      },
+    });
+
+    await service().execute(mine.userId, { requestedBy: 'user' });
+
+    const sub = await prisma.subscription.findUniqueOrThrow({
+      where: { id: mine.subscription.id },
+    });
+    expect(sub.lastPaymentFailureReason).not.toContain(mine.email);
+    expect(sub.lastPaymentFailureReason).toContain('recusado');
+  });
+
+  it('duas exclusões ao mesmo tempo: uma conclui, a outra responde "não encontrada"', async () => {
+    const mine = await fullUser('c', '1111');
+
+    const results = await Promise.allSettled([
+      service().execute(mine.userId, { requestedBy: 'user' }),
+      service().execute(mine.userId, { requestedBy: 'script' }),
+    ]);
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+    expect(rejected.reason).toBeInstanceOf(NotFoundException);
+    expect(await prisma.user.findUnique({ where: { id: mine.userId } })).toBeNull();
   });
 });

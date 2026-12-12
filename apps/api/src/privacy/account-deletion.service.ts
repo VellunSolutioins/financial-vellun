@@ -12,7 +12,7 @@ import { PaymentProviderError } from '../billing/providers/payment-provider.erro
 import { PAYMENT_PROVIDER, PaymentProvider } from '../billing/providers/payment-provider.interface';
 import { SubscriptionAuditService } from '../billing/services/subscription-audit.service';
 import { lockSubscription } from '../common/db';
-import { normalizePhone } from '../common/phone.util';
+import { normalizePhone, phoneVariants } from '../common/phone.util';
 import { MailService } from '../mail/mail.service';
 import { hashPhone } from '../ops/failures/ops-failed-messages.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -243,6 +243,12 @@ export class AccountDeletionService {
         contact.phoneNumber,
         digits(contact.phoneNumber),
       ]),
+      // A Meta ainda entrega parte dos celulares sem o nono dígito: o texto retido
+      // pode trazer o número nesse formato.
+      ...this.phoneNumbers(user.phone, user.whatsappContacts).flatMap((e164) => [
+        e164,
+        digits(e164),
+      ]),
     ];
     const hashes = this.phoneHashes(user.phone, user.whatsappContacts);
 
@@ -262,6 +268,11 @@ export class AccountDeletionService {
           where: { userId: user.id },
           select: { id: true, status: true, provider: true, providerSubscriptionId: true },
         });
+        // Outra exclusão do mesmo usuário (duplo clique, tela e script) pode ter
+        // acabado entre a leitura e a trava: não há mais o que excluir.
+        if (!(await tx.user.findUnique({ where: { id: user.id }, select: { id: true } }))) {
+          throw new NotFoundException('Conta não encontrada.');
+        }
         const known = new Set(subscriptionIds);
         const unseen = current.some(
           (sub) =>
@@ -299,6 +310,20 @@ export class AccountDeletionService {
             },
             tx,
           );
+        }
+
+        // O motivo da recusa é texto do PSP e fica na assinatura retida.
+        const reasons = await tx.subscription.findMany({
+          where: { id: { in: subscriptionIds }, lastPaymentFailureReason: { not: null } },
+          select: { id: true, lastPaymentFailureReason: true },
+        });
+        for (const row of reasons) {
+          await tx.subscription.update({
+            where: { id: row.id },
+            data: {
+              lastPaymentFailureReason: redactText(row.lastPaymentFailureReason ?? '', identifiers),
+            },
+          });
         }
 
         // b. Dado pessoal fora do que a lei manda reter.
@@ -343,7 +368,7 @@ export class AccountDeletionService {
         // O Asaas já cancelou (não há como desfazer): a conta segue intacta e as
         // assinaturas locais ainda parecem vivas, até a reconciliação as fechar.
         // Fica o rastro para quem investigar.
-        if (canceledAtProvider.size > 0) {
+        if (canceledAtProvider.size > 0 && !(error instanceof NotFoundException)) {
           this.logger.error(
             `account_deletion_failed_after_provider_cancel ${JSON.stringify({
               userId: user.id,
@@ -410,11 +435,20 @@ export class AccountDeletionService {
     userPhone: string | null,
     contacts: Array<{ phoneNumber: string }>,
   ): string[] {
+    const hashes = this.phoneNumbers(userPhone, contacts).map((phone) => hashPhone(phone));
+    return [...new Set(hashes.filter((hash): hash is string => hash !== null))];
+  }
+
+  /** Cada telefone do titular em E.164, com a variante sem/com o nono dígito. */
+  private phoneNumbers(
+    userPhone: string | null,
+    contacts: Array<{ phoneNumber: string }>,
+  ): string[] {
     const phones = [userPhone, ...contacts.map((contact) => contact.phoneNumber)].filter(
       (phone): phone is string => !!phone,
     );
-    const hashes = phones.map((phone) => hashPhone(normalizePhone(phone)));
-    return [...new Set(hashes.filter((hash): hash is string => hash !== null))];
+    const normalized = phones.map((phone) => normalizePhone(phone)).filter((phone) => !!phone);
+    return [...new Set(normalized.flatMap((phone) => phoneVariants(phone)))];
   }
 
   /**

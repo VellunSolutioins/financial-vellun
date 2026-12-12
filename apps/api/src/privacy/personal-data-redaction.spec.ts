@@ -67,6 +67,12 @@ describe('redactPersonalData', () => {
     });
   });
 
+  it('por chave também quando o valor é número (telefone e CEP sem aspas)', () => {
+    expect(
+      redactPersonalData({ mobilePhone: 41999990000, postalCode: 80240000, value: 49.9 }, []),
+    ).toEqual({ mobilePhone: REMOVED, postalCode: REMOVED, value: 49.9 });
+  });
+
   it('mantém os ids do PSP, que casam o registro com a nota e o extrato', () => {
     const result = redactPersonalData(
       { payment: { id: 'pay_abc123', customer: 'cus_abc123', subscription: 'sub_abc123' } },

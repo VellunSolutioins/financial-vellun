@@ -79,7 +79,7 @@ export function redactPersonalData(
     const result: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       result[key] =
-        PERSONAL_KEYS.has(key) && typeof item === 'string'
+        PERSONAL_KEYS.has(key) && (typeof item === 'string' || typeof item === 'number')
           ? REMOVED
           : redactPersonalData(item, identifiers, depth + 1);
     }

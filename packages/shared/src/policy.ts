@@ -20,8 +20,8 @@ export const BILLING_POLICY = {
   /** Prazo para responder a um pedido de titular de dados (LGPD). */
   privacyResponseDays: 15,
   /**
-   * Anos de guarda do registro de cobrança depois da exclusão da conta, em registro
-   * anônimo. **Provisório**: assumido em 12/12/2026, a confirmar com contador/advogado
+   * Anos de guarda do registro de cobrança anônimo (conta excluída), contados do último
+   * evento de cobrança, não da exclusão. **Provisório**: assumido em 12/12/2026, a confirmar com contador/advogado
    * (docs/plans/022). A Privacidade só passa a citar o número quando o job que apaga
    * estiver no ar e o prazo confirmado.
    */

@@ -223,7 +223,9 @@ export default function OpsReembolsosPage() {
               <div className="min-w-0">
                 <p className="text-lg font-semibold tabular-nums">{formatBRL(payment.amount)}</p>
                 <p className="truncate text-sm text-muted-foreground">
-                  {payment.userName} · {payment.userEmail}
+                  {payment.userId === null
+                    ? payment.userEmail
+                    : `${payment.userName} · ${payment.userEmail}`}
                 </p>
               </div>
               <div className="flex flex-wrap gap-1.5">
