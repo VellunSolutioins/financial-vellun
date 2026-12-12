@@ -88,7 +88,20 @@ qualquer mudança de plano ou de instância no Railway.
 
 Implementada em `apps/api/src/privacy/` (`AccountDeletionService`), conforme o
 [plano 022](plans/022-pendencias-operacionais-cobranca.md), que substitui a
-[008](plans/008-account-deletion-lgpd-plan.md). Ordem de `execute`:
+[008](plans/008-account-deletion-lgpd-plan.md).
+
+**Como é acionada** (a mesma implementação nos dois caminhos):
+
+- **Minha Conta, "Privacidade e dados"** (`POST /privacy/account/delete`): pede a senha
+  atual, limita a 5 tentativas por 15 minutos (senha errada é 403, para não gastar duas
+  tentativas) e não depende de assinatura ativa. `GET /privacy/account/preview` alimenta o
+  modal e `GET /privacy/export` baixa os dados do titular em JSON, sem hashes, tokens nem
+  payload técnico do PSP (a cobertura é testada contra o schema).
+- **Último recurso:** `privacy:delete-account`, que o responsável roda depois de conferir
+  que o pedido veio do e-mail cadastrado. Roteiro em
+  [019](019-atendimento-contato-e-pedidos-de-titular.md#exclusão-de-conta).
+
+Ordem de `execute`:
 
 1. **Asaas primeiro, fora da transação:** cancela as assinaturas vivas. Se falhar,
    aborta e nada local foi tocado.
@@ -98,6 +111,13 @@ Implementada em `apps/api/src/privacy/` (`AccountDeletionService`), conforme o
    com falha (pelo hash do telefone) e, por fim, o `User`. A cascata leva o resto.
 3. **Melhor esforço:** apaga o cliente no Asaas e envia o e-mail de confirmação ao
    endereço capturado antes da exclusão. Falha aqui não desfaz a exclusão.
+
+   **Exceção:** se há pagamento dentro dos 7 dias de arrependimento, o cliente do Asaas
+   **não** é apagado na hora, porque o estorno é feito nele. O `BillingRetentionService`
+   faz uma passada diária (4h30, `releaseProviderCustomers`) que apaga o cliente das
+   assinaturas sem dono quando já não há pagamento recente, e tenta de novo, no dia
+   seguinte, o que o Asaas recusou. Conferir no sandbox se o Asaas aceita apagar cliente
+   com cobranças.
 
 Prova de que a exclusão aconteceu: o log estruturado `account_deleted` (segue a retenção
 do provedor de logs). Quando havia assinatura viva, há também o registro `account_deleted`

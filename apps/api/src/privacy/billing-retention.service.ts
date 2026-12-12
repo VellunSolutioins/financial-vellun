@@ -1,7 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { Prisma } from '@prisma/client';
+import { PaymentStatus, Prisma } from '@prisma/client';
 
+import { REFUND_WINDOW_DAYS } from '../billing/billing.constants';
+import { PAYMENT_PROVIDER, PaymentProvider } from '../billing/providers/payment-provider.interface';
 import { PrismaService } from '../prisma/prisma.service';
 import { BILLING_RETENTION_YEARS } from './privacy.constants';
 
@@ -34,7 +36,77 @@ export class BillingRetentionService {
   /** Só protege dentro do processo; duas réplicas podem rodar juntas, e o `deleteMany` é idempotente. */
   private running = false;
 
-  constructor(private readonly prisma: PrismaService) {}
+  /** Evita duas passadas de liberação de clientes ao mesmo tempo no processo. */
+  private releasing = false;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
+  ) {}
+
+  /**
+   * Apaga no Asaas o cliente (nome, CPF, e-mail) das contas já excluídas.
+   *
+   * A exclusão o apaga na hora, **exceto** quando há pagamento dentro do prazo de
+   * arrependimento (o estorno é feito nesse cliente) ou quando o Asaas falhou. Esta
+   * passada diária fecha os dois casos: pega as assinaturas sem dono que ainda
+   * apontam para um cliente, e o apaga quando não há pagamento recente. Dá certo,
+   * limpa o vínculo local; falha, tenta de novo amanhã.
+   */
+  @Cron('0 30 4 * * *')
+  async releaseProviderCustomers(
+    now: Date = new Date(),
+  ): Promise<{ released: number; failed: number }> {
+    if (this.releasing) return { released: 0, failed: 0 };
+    this.releasing = true;
+    try {
+      // Um dia a mais que o prazo: não depende de como o dia de calendário é contado.
+      const recent = new Date(now.getTime() - (REFUND_WINDOW_DAYS + 1) * 86_400_000);
+      const rows = await this.prisma.subscription.findMany({
+        where: {
+          userId: null,
+          provider: this.provider.name,
+          providerCustomerId: { not: null },
+        },
+        select: { providerCustomerId: true },
+        distinct: ['providerCustomerId'],
+        orderBy: { providerCustomerId: 'asc' },
+        take: BATCH,
+      });
+      let released = 0;
+      let failed = 0;
+      for (const { providerCustomerId } of rows) {
+        if (!providerCustomerId) continue;
+        const paidRecently = await this.prisma.payment.count({
+          where: {
+            status: PaymentStatus.paid,
+            paidAt: { gte: recent },
+            subscription: { providerCustomerId },
+          },
+        });
+        if (paidRecently > 0) continue;
+        try {
+          await this.provider.deleteCustomer(providerCustomerId);
+          await this.prisma.subscription.updateMany({
+            where: { userId: null, providerCustomerId },
+            data: { providerCustomerId: null },
+          });
+          released += 1;
+        } catch (error) {
+          failed += 1;
+          this.logger.warn(
+            `Cliente ${providerCustomerId} não removido do PSP (nova tentativa amanhã): ${(error as Error).message}`,
+          );
+        }
+      }
+      if (released + failed > 0) {
+        this.logger.log(`provider_customers_released ${JSON.stringify({ released, failed })}`);
+      }
+      return { released, failed };
+    } finally {
+      this.releasing = false;
+    }
+  }
 
   @Cron(CronExpression.EVERY_DAY_AT_4AM)
   async purgeExpired(now: Date = new Date()): Promise<BillingRetentionResult> {

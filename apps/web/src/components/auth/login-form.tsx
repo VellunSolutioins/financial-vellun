@@ -35,8 +35,12 @@ export function LoginForm() {
   // Veio do app porque a sessão acabou (`/login?sessao=expirada`). Lido no
   // navegador, e não por `useSearchParams`, para a página seguir estática.
   const [sessionEnded, setSessionEnded] = useState(false);
+  // Veio de "Excluir minha conta" (`/login?conta=excluida`).
+  const [accountDeleted, setAccountDeleted] = useState(false);
   useEffect(() => {
-    setSessionEnded(new URLSearchParams(window.location.search).get('sessao') === 'expirada');
+    const params = new URLSearchParams(window.location.search);
+    setSessionEnded(params.get('sessao') === 'expirada');
+    setAccountDeleted(params.get('conta') === 'excluida');
   }, []);
 
   const {
@@ -76,6 +80,15 @@ export function LoginForm() {
           className="mt-6 rounded-xl border border-border bg-surface p-3.5 text-sm text-ink"
         >
           Sua sessão terminou. Entre de novo para continuar.
+        </p>
+      )}
+
+      {accountDeleted && (
+        <p
+          role="status"
+          className="mt-6 rounded-xl border border-border bg-surface p-3.5 text-sm text-ink"
+        >
+          Sua conta foi excluída. Enviamos a confirmação para o seu e-mail.
         </p>
       )}
 

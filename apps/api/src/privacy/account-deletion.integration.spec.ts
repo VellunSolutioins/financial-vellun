@@ -252,8 +252,9 @@ integration('exclusão de conta (PostgreSQL)', () => {
         providerPaymentId: `pay_${randomUUID()}`,
         amount: '49.90',
         status: 'paid',
-        dueAt: new Date(),
-        paidAt: new Date(),
+        dueAt: new Date(Date.now() - 30 * 86_400_000),
+        // Pago há um mês: fora do prazo de arrependimento (os testes do prazo mudam isto).
+        paidAt: new Date(Date.now() - 30 * 86_400_000),
       },
     });
     const personal = (extra: Record<string, unknown> = {}) => ({
@@ -752,5 +753,52 @@ integration('exclusão de conta (PostgreSQL)', () => {
     expect(sendAccountDeleted).toHaveBeenCalledWith(
       expect.objectContaining({ hadSubscription: false }),
     );
+  });
+  it('pagou dentro do prazo de arrependimento: o cliente do Asaas fica, para o estorno', async () => {
+    const mine = await fullUser('w', '9991');
+    await prisma.payment.update({
+      where: { id: mine.payment.id },
+      data: { paidAt: new Date(), dueAt: new Date() },
+    });
+
+    const result = await service().execute(mine.userId, { requestedBy: 'user' });
+
+    expect(deleteCustomer).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ providerCustomersKept: 1, providerCustomersDeleted: 0 });
+    // A assinatura sem dono ainda aponta para o cliente: é o que a retenção usa depois.
+    const sub = await prisma.subscription.findUniqueOrThrow({
+      where: { id: mine.subscription.id },
+    });
+    expect(sub.providerCustomerId).toBe(mine.subscription.providerCustomerId);
+  });
+
+  it('checkout que grava durante a exclusão é visto sob a trava do usuário', async () => {
+    const mine = await fullUser('l', '9992');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    // Um checkout aberto e ainda não confirmado: invisível para a leitura da exclusão.
+    const holder = prisma.$transaction(
+      async (tx) => {
+        await tx.subscription.create({
+          data: { userId: mine.userId, planId, status: 'pending', provider: 'teste-privacidade' },
+        });
+        await gate;
+      },
+      { timeout: 20_000 },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    const attempt = service()
+      .execute(mine.userId, { requestedBy: 'user' })
+      .then(
+        () => 'done',
+        (error: unknown) => error,
+      );
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    release();
+    await holder;
+
+    expect(await attempt).toBeInstanceOf(ConflictException);
+    expect(await prisma.user.findUnique({ where: { id: mine.userId } })).not.toBeNull();
   });
 });

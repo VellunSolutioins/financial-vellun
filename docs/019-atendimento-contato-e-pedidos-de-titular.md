@@ -117,22 +117,48 @@ Fora dos 7 dias:
 
 ### Exclusão de conta
 
+**Quem consegue entrar** (o caminho normal, resposta-modelo 1):
+
+> Olá, {nome}.
+>
+> Você mesmo exclui a conta, em poucos cliques: entre no aplicativo, vá em
+> Minha Conta, role até "Privacidade e dados" e escolha "Excluir minha conta".
+> Lá você também pode baixar uma cópia dos seus dados antes. A exclusão cancela
+> a assinatura na hora e não dá para desfazer. Se quiser o reembolso dos
+> primeiros 7 dias, peça antes de excluir.
+>
+> Equipe Zeloo
+
+**Quem esqueceu a senha** (resposta-modelo 2): orientar "Esqueci minha senha" na
+tela de login e depois o caminho acima. Cabe no prazo de 15 dias e dispensa
+verificar identidade à mão.
+
+**Último recurso (resposta-modelo 3)**, só quando a pessoa não consegue entrar nem
+redefinir a senha:
+
 > Olá, {nome}.
 >
 > Vamos excluir a sua conta. Isso apaga os seus lançamentos, contas, categorias
 > e o vínculo do WhatsApp, e não dá para desfazer. Os registros de cobrança
-> ficam guardados pelo prazo que a lei exige, sem ligação com o seu nome. Se
-> quiser uma cópia dos seus dados antes, responda a este e-mail e enviamos.
+> ficam guardados pelo prazo que a lei exige, sem ligação com o seu nome.
 > Sem resposta sua até {data-limite}, seguimos com a exclusão.
 >
 > Equipe Zeloo
 
-**Como fazer:** até os PRs 5 e 6 do plano 022 não há tela nem serviço. A exclusão
-é manual e segue o roteiro do [plano 022, seção 3.1](plans/022-pendencias-operacionais-cobranca.md):
-cancelar a assinatura no Asaas, anonimizar a cobrança, remover o usuário e limpar
-o que o banco não apaga em cascata (`whatsapp_contacts`, `ai_conversations`) e o
-Redis do agente. **Não fazer por SQL direto sem o roteiro**: parte dos dados
-sobrevive à exclusão do usuário e a cobrança não pode ser apagada.
+**Como fazer:** conferir que o pedido veio do **e-mail cadastrado** e rodar, no banco de
+produção (console do Railway, com `DATABASE_URL`, `ASAAS_*` e `MAIL_PROVIDER=resend`
+no ambiente):
+
+```
+pnpm --filter @financial-vellun/api privacy:delete-account -- --email x@y.com
+pnpm --filter @financial-vellun/api privacy:delete-account -- --email x@y.com --confirm --requested-by "seu nome"
+```
+
+O primeiro só mostra o que seria apagado (contagens, sem dado pessoal) e o banco alvo;
+o segundo exclui. Sem o ambiente do Asaas, a exclusão falha antes de tocar em
+qualquer dado. **Não fazer por SQL direto**: parte dos dados sobrevive à exclusão do
+usuário e a cobrança não pode ser apagada. O resultado fica no log `account_deleted`
+(sem dado pessoal) e o titular recebe o e-mail de confirmação.
 
 ### Acesso, correção ou portabilidade dos dados
 
@@ -144,8 +170,11 @@ sobrevive à exclusão do usuário e a cobrança não pode ser apagada.
 >
 > Equipe Zeloo
 
-Enquanto não existe exportação pela tela (PR 6), pedir ao responsável técnico
-uma exportação da conta e **enviar só para o e-mail cadastrado**.
+Quem consegue entrar baixa os dados sozinho: Minha Conta, "Privacidade e dados",
+"Baixar meus dados" (arquivo JSON). Quem não consegue, redefine a senha pelo
+"Esqueci minha senha" e segue o mesmo caminho. Não há exportação manual pelo
+e-mail: se a pessoa não puder nem redefinir a senha, levar o caso ao responsável
+técnico antes de enviar qualquer dado, e **enviar só para o e-mail cadastrado**.
 
 ### Cobrança errada ou em duplicidade
 

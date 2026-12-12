@@ -6,9 +6,11 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { Prisma, SubscriptionStatus } from '@prisma/client';
+import { PaymentStatus, Prisma, SubscriptionStatus } from '@prisma/client';
 
 import { PaymentProviderError } from '../billing/providers/payment-provider.errors';
+import { REFUND_WINDOW_DAYS } from '../billing/billing.constants';
+import { refundWindowOf } from '../billing/refund-window';
 import { PAYMENT_PROVIDER, PaymentProvider } from '../billing/providers/payment-provider.interface';
 import { SubscriptionAuditService } from '../billing/services/subscription-audit.service';
 import { lockSubscription } from '../common/db';
@@ -61,6 +63,8 @@ export interface DeletionResult {
   failedMessagesDeleted: number;
   providerCustomersDeleted: number;
   providerCustomersFailed: number;
+  /** Clientes do Asaas mantidos de propósito: há pagamento dentro do prazo de reembolso. */
+  providerCustomersKept: number;
   emailSent: boolean;
 }
 
@@ -259,6 +263,17 @@ export class AccountDeletionService {
         // PSP que chega no meio da exclusão espera, e depois só registra a cobrança.
         for (const id of [...subscriptionIds].sort()) await lockSubscription(tx, id);
 
+        // Trava o usuário **depois** das assinaturas (a ordem do webhook, que trava a
+        // assinatura e só então grava o pagamento com a chave do usuário: o contrário
+        // daria deadlock). Duas coisas dependem desta trava:
+        // - outra exclusão do mesmo usuário (duplo clique, tela e script) pode ter
+        //   acabado entre a leitura e aqui: não há mais o que excluir;
+        // - um checkout concorrente insere a assinatura com uma chave estrangeira para
+        //   o usuário, que espera esta trava: ou ele grava antes e a releitura abaixo o
+        //   vê, ou grava depois e falha por o usuário já não existir.
+        const lockedUser = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "users" WHERE "id" = ${user.id} FOR UPDATE`;
+        if (lockedUser.length === 0) throw new NotFoundException('Conta não encontrada.');
         // A leitura de antes do PSP pode estar velha: um webhook pode ter ativado
         // uma assinatura `pending` (e gravado o id do PSP) ou uma nova ter sido
         // criada nesse intervalo. Reler já com as linhas travadas; se há algo vivo
@@ -268,11 +283,6 @@ export class AccountDeletionService {
           where: { userId: user.id },
           select: { id: true, status: true, provider: true, providerSubscriptionId: true },
         });
-        // Outra exclusão do mesmo usuário (duplo clique, tela e script) pode ter
-        // acabado entre a leitura e a trava: não há mais o que excluir.
-        if (!(await tx.user.findUnique({ where: { id: user.id }, select: { id: true } }))) {
-          throw new NotFoundException('Conta não encontrada.');
-        }
         const known = new Set(subscriptionIds);
         const unseen = current.some(
           (sub) =>
@@ -311,6 +321,20 @@ export class AccountDeletionService {
             tx,
           );
         }
+
+        // Pagou há pouco: o direito de arrependimento ainda vale e o estorno é feito no
+        // cliente do Asaas, que por isso não pode ser apagado agora.
+        const recentlyPaid = await tx.payment.findMany({
+          where: {
+            userId: user.id,
+            status: PaymentStatus.paid,
+            paidAt: { gte: new Date(Date.now() - (REFUND_WINDOW_DAYS + 2) * 86_400_000) },
+          },
+          select: { paidAt: true },
+        });
+        const refundWindowOpen = recentlyPaid.some(
+          (row) => refundWindowOf(row.paidAt).withinRefundWindow === true,
+        );
 
         // O motivo da recusa é texto do PSP e fica na assinatura retida.
         const reasons = await tx.subscription.findMany({
@@ -361,6 +385,7 @@ export class AccountDeletionService {
           failedMessagesDeleted: failed.count,
           paymentsRetained: payments,
           subscriptionsCanceled: live.length,
+          refundWindowOpen,
           // Só quem já tem assinatura no PSP chegou a ser cobrado: um checkout aberto e nunca pago não.
           hadPaidSubscription: live.some(
             (sub) => sub.provider !== null && !!sub.providerSubscriptionId,
@@ -386,10 +411,19 @@ export class AccountDeletionService {
     // 3. Melhor esforço, depois do commit.
     let providerCustomersDeleted = 0;
     let providerCustomersFailed = 0;
+    let providerCustomersKept = 0;
     const customers = new Set(
       ours.map((sub) => sub.providerCustomerId).filter((id): id is string => !!id),
     );
     for (const customerId of customers) {
+      if (done.refundWindowOpen) {
+        // Não é falha: o `BillingRetentionService` apaga o cliente depois do prazo.
+        providerCustomersKept += 1;
+        this.logger.log(
+          `provider_customer_kept ${JSON.stringify({ customerId, reason: 'refund_window_open' })}`,
+        );
+        continue;
+      }
       try {
         await this.provider.deleteCustomer(customerId);
         providerCustomersDeleted += 1;
@@ -426,6 +460,7 @@ export class AccountDeletionService {
       failedMessagesDeleted: done.failedMessagesDeleted,
       providerCustomersDeleted,
       providerCustomersFailed,
+      providerCustomersKept,
       emailSent,
     };
     // A prova da exclusão: o `user_security_events` sai com a conta e o

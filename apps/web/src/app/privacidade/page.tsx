@@ -103,8 +103,8 @@ const SECTIONS: LegalSection[] = [
     title: 'Como exercer os seus direitos',
     paragraphs: [
       `Escreva para ${CONTACT_EMAIL}, a partir do e-mail cadastrado na sua conta, dizendo o que você quer. Respondemos em até ${formatDays(BILLING_POLICY.privacyResponseDays)}.`,
-      'Parte dos dados cadastrais pode ser corrigida direto em Minha Conta, dentro do aplicativo.',
-      'Se você pedir a exclusão da conta, apagamos ou anonimizamos os seus dados, exceto os que a lei nos obriga a manter, como os registros de cobrança e fiscais. Nesse caso, avisamos o que ficou e por quê.',
+      'Dentro do aplicativo, em Minha Conta, você corrige os dados cadastrais, baixa uma cópia dos seus dados e exclui a conta, na área "Privacidade e dados". Por e-mail, atendemos quem não consegue entrar.',
+      `Quando a conta é excluída, apagamos os seus dados, exceto os que a lei nos obriga a manter: os registros de cobrança, que ficam sem o seu nome, e-mail, documento e telefone, e os documentos fiscais. O seu cadastro no processador de pagamentos também é apagado; se você pagou nos últimos ${formatDays(BILLING_POLICY.refundWindowDays)}, isso acontece alguns dias depois, para ainda dar tempo de um reembolso. Avisamos por e-mail o que foi feito.`,
     ],
   },
   {
