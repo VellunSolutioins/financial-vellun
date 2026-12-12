@@ -21,7 +21,7 @@ Este plano **substitui a [008](008-account-deletion-lgpd-plan.md)** no que ela p
 - **Cascata.** 23 relações com `User` são `Cascade`. Duas são `SetNull`: `whatsapp_contacts` e `ai_conversations`. Por isso `AiMessage` e o telefone **sobrevivem** à exclusão do usuário, e `phoneNumber` é `@unique`, o que travaria um novo cadastro com o mesmo número.
 - **Assinaturas e pagamentos também são `Cascade`.** Excluir o usuário hoje apagaria o registro de cobrança que a Privacidade promete reter por obrigação legal.
 - **Painel de operações.** Papéis `viewer`, `operator` e `ops_admin`, permissão separada `canViewSensitive` e auditoria append-only com `OpsAuditService.record`. Toda ação nova segue esse molde.
-- **Estado do agente em Redis por telefone:** `conv:`, `group:`, `buffer:`, `quota:ai:`. Precisa de decisão (fase 3).
+- **Estado do agente em Redis por telefone:** `conv:`, `group:`, `buffer:`, `quota:ai:`. Decidido na fase 3.4: expira sozinho, não precisa de purga.
 
 ## Decisões (padrão recomendado; me diga se discorda)
 
@@ -179,6 +179,8 @@ O texto promete atender por e-mail, e alguém pode escrever sem conseguir entrar
 ### 3.4 Estado do agente em Redis (decidir)
 
 `conv:{phone}`, `group:{phone}`, `buffer:{phone}` e `quota:ai:{phone}:{dia}` ficam presos ao telefone. Primeiro, **conferir os TTLs**. Se todos expiram em horas ou dias, basta documentar. Se algum vive muito mais, criar `POST /internal/phones/purge` no agente (chave interna, mesmo padrão dos demais endpoints internos) e chamá-lo no passo 3.1.3.
+
+**Como ficou (PR 7):** os TTLs foram conferidos no código e **não há purga**. `conv:` vive 30 minutos, `quota:ai:` 2 dias (só um contador), `job:reply:` 24 horas, `group:` sem TTL, mas esvaziado pelo flusher quando o grupo vence (30 s; se a publicação falhar, fica até o próximo flush bem-sucedido), e `buffer:` é um backend desligado por padrão. Mensagem de texto do mesmo número, depois da exclusão, ainda entra no agrupamento (a checagem de vínculo vem depois). Em vez do endpoint `POST /internal/phones/purge`, ficou um teste (`test_redis_state_retention.py`) que trava os prazos padrão e força a decisão de novo se algum subir. Detalhe em [011](../011-retencao-e-backups.md#exclusão-de-conta-lgpd).
 
 ### 3.5 Fim da retenção da cobrança anonimizada (D4)
 
