@@ -101,7 +101,8 @@ function buildSections(plans: PublicPlan[] | null): LegalSection[] {
     {
       title: 'Mudança de preço',
       paragraphs: [
-        `Se o preço do plano mudar, avisaremos com pelo menos ${formatDays(priceChangeNoticeDays)} de antecedência, por e-mail ou no aplicativo. O novo valor vale a partir da renovação seguinte ao aviso, e você pode cancelar antes dela sem pagar a diferença.`,
+        'O valor da sua assinatura é o que você contratou e não muda enquanto ela estiver ativa. Quando alteramos o preço de um plano, a mudança vale para novas contratações.',
+        `Se um dia precisarmos reajustar o valor de quem já assina, avisaremos com pelo menos ${formatDays(priceChangeNoticeDays)} de antecedência, por e-mail ou no aplicativo. O novo valor só vale a partir da renovação seguinte a esse prazo, e você pode cancelar antes dela sem pagar a diferença.`,
       ],
     },
     {

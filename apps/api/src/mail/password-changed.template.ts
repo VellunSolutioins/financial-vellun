@@ -1,3 +1,4 @@
+import { contactFooterHtml, contactFooterText } from './mail-footer';
 import { MailMessage } from './mail-transport';
 import { escapeHtml, firstName } from './password-reset.template';
 
@@ -63,6 +64,8 @@ export function passwordChangedMessage(mail: PasswordChangedMail): MailMessage {
     'Se não foi você, crie uma senha nova agora:',
     mail.forgotPasswordUrl,
     ...(whatsapp ? ['', whatsapp, mail.accountUrl] : []),
+    '',
+    contactFooterText(),
   ].join('\n');
 
   const forgotUrl = escapeHtml(mail.forgotPasswordUrl);
@@ -85,6 +88,7 @@ export function passwordChangedMessage(mail: PasswordChangedMail): MailMessage {
           <p style="margin:0;font-size:14px;color:#4b5563;">${escapeHtml(whatsapp)}<br><a href="${accountUrl}" style="color:#111827;">Abrir Minha Conta</a></p>`
               : ''
           }
+          ${contactFooterHtml()}
         </td>
       </tr>
     </table>
