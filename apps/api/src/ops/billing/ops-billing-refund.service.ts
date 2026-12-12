@@ -1,0 +1,200 @@
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { OpsAuditResult } from '@prisma/client';
+
+import { lockPayment } from '../../common/db';
+import { PaymentProviderError } from '../../billing/providers/payment-provider.errors';
+import {
+  PAYMENT_PROVIDER,
+  PaymentProvider,
+} from '../../billing/providers/payment-provider.interface';
+import { refundWindowOf } from '../../billing/refund-window';
+import { MailService } from '../../mail/mail.service';
+import { PrismaService } from '../../prisma/prisma.service';
+import { OpsAuditService } from '../audit/ops-audit.service';
+import { CurrentOpsOperator } from '../auth/decorators/current-operator.decorator';
+import { OPS_AUDIT_ACTIONS, OPS_AUDIT_TARGETS } from '../ops.constants';
+import { OpsBillingPaymentsService } from './ops-billing-payments.service';
+
+export interface RefundResult {
+  id: string;
+  /** O estorno foi **pedido** ao Asaas. Concluir leva dias; quem muda o status é o webhook. */
+  outcome: 'requested';
+  withinRefundWindow: boolean | null;
+  /** Quando concluir, a assinatura é cancelada. `null` se não dá para dizer. */
+  cancelsSubscription: boolean | null;
+  /** O aviso ao cliente foi enviado. Falha de envio não desfaz o estorno. */
+  emailSent: boolean;
+}
+
+/**
+ * Prazo da transação. Acima do timeout do cliente HTTP do Asaas (10 s): a
+ * chamada ao PSP acontece **dentro** dela, de propósito (ver `refund`).
+ */
+const REFUND_TX_OPTIONS = { maxWait: 10_000, timeout: 30_000 } as const;
+
+/**
+ * Estorno total de um pagamento, a pedido de um `ops_admin`.
+ *
+ * **Não muda o status local.** Quem muda é o webhook `PAYMENT_REFUNDED`, pelo
+ * mesmo caminho do estorno feito direto no painel do Asaas; até lá o cliente
+ * continua com acesso. O estorno ainda pode ser negado, e `refunded` cancela a
+ * assinatura sem volta.
+ *
+ * **Pedido duplicado.** O status local não distingue "estorno pedido" de "pago"
+ * (o adapter mantém `paid` em `REFUND_REQUESTED` e `REFUND_IN_PROGRESS`), então a
+ * guarda é a auditoria: já existe um pedido com sucesso para este pagamento?
+ * Checar e depois agir é corrida: dois cliques leem "não existe" e os dois
+ * chamam o Asaas. Por isso a checagem, a chamada ao PSP e a auditoria rodam
+ * numa transação que segura o lock da linha do pagamento; o segundo pedido
+ * espera, e quando entra já enxerga a auditoria do primeiro. É uma ação rara de
+ * admin: segurar uma conexão por alguns segundos é um preço aceitável.
+ *
+ * Só estorno total. O estorno parcial gera `PAYMENT_PARTIALLY_REFUNDED`, que o
+ * sistema trata como estorno: ainda não foi verificado o que o Asaas faz com
+ * ele, então a tela não o oferece.
+ */
+@Injectable()
+export class OpsBillingRefundService {
+  private readonly logger = new Logger(OpsBillingRefundService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: OpsAuditService,
+    private readonly payments: OpsBillingPaymentsService,
+    private readonly mail: MailService,
+    @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
+  ) {}
+
+  async refund(
+    paymentId: string,
+    reason: string,
+    operator: CurrentOpsOperator,
+  ): Promise<RefundResult> {
+    const operationId = this.audit.newOperationId();
+
+    let done: {
+      result: RefundResult;
+      mail: { to: string; name: string; amount: string; paidAt: Date | null };
+    };
+    try {
+      done = await this.prisma.$transaction(async (tx) => {
+        await lockPayment(tx, paymentId);
+
+        const payment = await tx.payment.findUnique({
+          where: { id: paymentId },
+          include: {
+            user: { select: { email: true, name: true } },
+            subscription: { select: { status: true } },
+          },
+        });
+        if (!payment) throw new NotFoundException('Pagamento não encontrado.');
+
+        const requested = await this.payments.refundRequestedIds([payment.id]);
+        const blocked = this.payments.refundBlockedReason(payment, requested.has(payment.id));
+        if (blocked) throw new ConflictException(blocked);
+
+        const window = refundWindowOf(payment.paidAt);
+        const cancelsSubscription = await this.payments.cancelsSubscription(payment);
+
+        // `refundBlockedReason` já garantiu que há `providerPaymentId`.
+        const providerRefund = await this.provider.refundPayment({
+          providerPaymentId: payment.providerPaymentId as string,
+        });
+
+        await this.audit.record(
+          {
+            operatorId: operator.id,
+            action: OPS_AUDIT_ACTIONS.paymentRefunded,
+            targetType: OPS_AUDIT_TARGETS.payment,
+            targetId: payment.id,
+            reason,
+            result: OpsAuditResult.success,
+            operationId,
+            beforeState: { status: payment.status },
+            afterState: {
+              providerRefundStatus: providerRefund.status,
+              amount: payment.amount.toFixed(2),
+              withinRefundWindow: window.withinRefundWindow,
+              daysSincePaid: window.daysSincePaid,
+              cancelsSubscription,
+            },
+          },
+          tx,
+        );
+
+        return {
+          result: {
+            id: payment.id,
+            outcome: 'requested' as const,
+            withinRefundWindow: window.withinRefundWindow,
+            cancelsSubscription,
+            emailSent: false,
+          },
+          mail: {
+            to: payment.user.email,
+            name: payment.user.name,
+            amount: payment.amount.toFixed(2),
+            paidAt: payment.paidAt,
+          },
+        };
+      }, REFUND_TX_OPTIONS);
+    } catch (error) {
+      if (error instanceof PaymentProviderError) {
+        await this.audit.recordBestEffort({
+          operatorId: operator.id,
+          action: OPS_AUDIT_ACTIONS.paymentRefunded,
+          targetType: OPS_AUDIT_TARGETS.payment,
+          targetId: paymentId,
+          reason: `${reason} — falha: ${error.kind}`,
+          result: OpsAuditResult.failure,
+          operationId,
+        });
+        throw this.toHttp(error);
+      }
+      throw error;
+    }
+
+    // Depois do commit e sem relançar: o estorno já foi pedido, e um e-mail que
+    // não saiu não pode virar "erro" para quem acabou de estornar.
+    try {
+      await this.mail.sendRefundRequested({
+        ...done.mail,
+        cancelsSubscription: done.result.cancelsSubscription === true,
+      });
+      done.result.emailSent = true;
+    } catch (error) {
+      this.logger.warn(
+        `Estorno ${done.result.id} pedido, mas o aviso ao cliente não saiu: ${(error as Error).message}`,
+      );
+    }
+
+    return done.result;
+  }
+
+  /** O que o operador precisa saber, sem repassar o erro técnico do PSP. */
+  private toHttp(error: PaymentProviderError) {
+    switch (error.kind) {
+      case 'not_found':
+        return new NotFoundException('O Asaas não conhece este pagamento.');
+      case 'validation':
+        return new BadRequestException(
+          'O Asaas recusou o estorno (por exemplo, pagamento já estornado ou fora do prazo do cartão). Confira o pagamento no painel do Asaas.',
+        );
+      case 'unavailable':
+        return new ServiceUnavailableException(
+          'O Asaas não respondeu. Confira no painel do Asaas se o estorno foi criado antes de tentar de novo.',
+        );
+      default:
+        return new BadGatewayException('O Asaas não pôde fazer o estorno.');
+    }
+  }
+}

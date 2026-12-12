@@ -2,7 +2,11 @@ import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 
 import { BillingModule } from '../billing/billing.module';
+import { MailModule } from '../mail/mail.module';
 
+import { OpsBillingPaymentsController } from './billing/ops-billing-payments.controller';
+import { OpsBillingPaymentsService } from './billing/ops-billing-payments.service';
+import { OpsBillingRefundService } from './billing/ops-billing-refund.service';
 import { OpsAuditController } from './audit/ops-audit.controller';
 import { OpsAuditQueryService } from './audit/ops-audit-query.service';
 import { OpsAuditService } from './audit/ops-audit.service';
@@ -51,7 +55,7 @@ import { OpsWhatsappEventsService } from './whatsapp-events/ops-whatsapp-events.
   // `BillingModule` entra pelo `WebhookProcessor`, nao por identidade — a
   // separacao que o modulo protege e entre `users` e `ops_operators`, e ela
   // continua de pe: nada aqui importa `AuthModule`.
-  imports: [JwtModule.register({}), BillingModule],
+  imports: [JwtModule.register({}), BillingModule, MailModule],
   controllers: [
     OpsAuthController,
     OpsOperatorsController,
@@ -59,6 +63,7 @@ import { OpsWhatsappEventsService } from './whatsapp-events/ops-whatsapp-events.
     OpsFailuresInternalController,
     OpsOverviewController,
     OpsPaymentsController,
+    OpsBillingPaymentsController,
     OpsAuditController,
     OpsFeatureFlagsController,
     OpsPlansController,
@@ -74,6 +79,8 @@ import { OpsWhatsappEventsService } from './whatsapp-events/ops-whatsapp-events.
     OpsAuthGuard,
     OpsRolesGuard,
     OpsOperatorsService,
+    OpsBillingPaymentsService,
+    OpsBillingRefundService,
     OpsFailedMessagesService,
     OpsFailuresQueryService,
     OpsFailuresActionsService,

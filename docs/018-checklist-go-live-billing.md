@@ -44,7 +44,8 @@ Cada um precisa de um responsável humano ou de código antes de crescer a base 
 
 1. **Exclusão de conta por e-mail.** Não existe tela nem endpoint (só o [plano 008](plans/008-account-deletion-lgpd-plan.md)).
    O texto diz que o pedido é por e-mail e que a exclusão ou anonimização é feita, preservando cobrança e fiscal.
-2. **Reembolso de 7 dias.** O código tem `refundPayment`, mas não há tela: é pedido por e-mail e feito por um operador.
+2. **Reembolso de 7 dias.** Pelo `/ops`, em Reembolsos (só `ops_admin`): estorno total, com justificativa, auditoria e e-mail ao cliente.
+   Falta o **teste ponta a ponta no sandbox** e conferir que o webhook de produção do Asaas inclui `PAYMENT_REFUNDED` e `PAYMENT_REFUND_IN_PROGRESS`.
 3. **Aviso de 30 dias antes de mudar o preço.** Não há envio automático desse aviso.
 4. **Preços escritos no texto dos Termos** (R$ 49,90 e R$ 499,00). Vêm do seed. Se mudar o preço de um plano,
    mudar também a seção "Planos, preço e pagamento" e a data de atualização.

@@ -6,6 +6,7 @@ import { createMailTransport } from './mail.module';
 import { MailService } from './mail.service';
 import { passwordChangedMessage } from './password-changed.template';
 import { escapeHtml, passwordResetMessage } from './password-reset.template';
+import { refundRequestedMessage } from './refund-requested.template';
 import { ResendMailTransport } from './resend-mail.transport';
 
 const RESET_URL = 'http://localhost:3000/redefinir-senha#token=abc123';
@@ -317,6 +318,14 @@ describe('rodapé de contato nos e-mails do sistema', () => {
     revertValidDays: 7,
   };
 
+  const refundMail = {
+    to: 'joao@example.com',
+    name: 'Joao',
+    amount: '49.90',
+    paidAt: new Date('2026-12-10T15:00:00Z'),
+    cancelsSubscription: true,
+  };
+
   const templates: Array<[string, () => { text: string; html: string }]> = [
     ['redefinição de senha', () => passwordResetMessage(resetMail)],
     ['senha alterada', () => passwordChangedMessage(changedMail)],
@@ -325,6 +334,7 @@ describe('rodapé de contato nos e-mails do sistema', () => {
       () => passwordChangedMessage({ ...changedMail, linkedPhone: '(19) 99999-1234' }),
     ],
     ['e-mail trocado', () => emailChangedMessage(emailChangedMail)],
+    ['reembolso pedido', () => refundRequestedMessage(refundMail)],
   ];
 
   it.each(templates)('%s: leva o contato no texto e no HTML (com mailto)', (_name, build) => {
@@ -407,5 +417,72 @@ describe('MailService', () => {
 
     expect(send.mock.calls[0][0].to).toBe('a@b.com');
     expect(metrics.observeMail).toHaveBeenCalledWith('email_changed', 'sent');
+  });
+});
+
+describe('refundRequestedMessage', () => {
+  const mail = {
+    to: 'joao@example.com',
+    name: 'Joao Silva',
+    amount: '49.90',
+    paidAt: new Date('2026-12-10T15:00:00Z'),
+    cancelsSubscription: true,
+  };
+
+  it('diz o valor em reais e a data do pagamento, e trata pelo primeiro nome', () => {
+    const { text, subject } = refundRequestedMessage(mail);
+    expect(subject).toBe('Pedimos o seu reembolso — Zeloo');
+    expect(text).toContain('Olá, Joao!');
+    expect(text).toMatch(/R\$\s49,90/);
+    expect(text).toContain('10 de dezembro de 2026');
+  });
+
+  it('é honesto: o estorno foi pedido e o prazo na fatura depende do banco', () => {
+    const { text } = refundRequestedMessage(mail);
+    expect(text).toContain('Pedimos o reembolso');
+    expect(text).toContain('depende do banco e da operadora');
+    expect(text).not.toMatch(/foi (feito|concluído)/i);
+  });
+
+  it('quando cancela a assinatura, avisa que o acesso continua até concluir e termina depois', () => {
+    const { text } = refundRequestedMessage(mail);
+    expect(text).toContain('a sua conta continua funcionando');
+    expect(text).toContain('a assinatura é cancelada e o acesso termina');
+  });
+
+  it('quando não cancela (cobrança antiga ou duplicada), não promete cancelamento', () => {
+    const { text, html } = refundRequestedMessage({ ...mail, cancelsSubscription: false });
+    expect(text).toContain('A sua assinatura continua ativa.');
+    expect(text).not.toContain('cancelada');
+    expect(html).not.toContain('cancelada');
+  });
+
+  it('sem data de pagamento, omite a data em vez de inventar', () => {
+    const { text } = refundRequestedMessage({ ...mail, paidAt: null });
+    expect(text).toContain('do pagamento no Zeloo');
+  });
+
+  it('escapa o nome no HTML', () => {
+    const { html } = refundRequestedMessage({ ...mail, name: '<script>x</script>' });
+    expect(html).not.toContain('<script>');
+  });
+});
+
+describe('MailService: reembolso', () => {
+  it('tem template próprio na métrica', async () => {
+    const send = jest.fn().mockResolvedValue('sent');
+    const metrics = { observeMail: jest.fn() };
+    const service = new MailService({ send } as any, metrics as any);
+
+    await service.sendRefundRequested({
+      to: 'a@b.com',
+      name: 'A',
+      amount: '49.90',
+      paidAt: null,
+      cancelsSubscription: false,
+    });
+
+    expect(send.mock.calls[0][0].to).toBe('a@b.com');
+    expect(metrics.observeMail).toHaveBeenCalledWith('refund_requested', 'sent');
   });
 });
