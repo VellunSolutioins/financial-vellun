@@ -2,12 +2,7 @@ import type { Metadata } from 'next';
 import { BILLING_POLICY, CONTACT_EMAIL, formatDays } from '@financial-vellun/shared';
 import { COMPANY } from '@/components/marketing/company-info';
 import { LegalPage, type LegalSection } from '@/components/marketing/legal-page';
-import {
-  fetchPublicPlans,
-  planPriceLine,
-  PUBLIC_PLANS_REVALIDATE_SECONDS,
-  type PublicPlan,
-} from '@/lib/public-plans';
+import { fetchPublicPlans, planPriceLine, type PublicPlan } from '@/lib/public-plans';
 
 export const metadata: Metadata = {
   title: 'Termos de Serviço — Zeloo',
@@ -18,8 +13,12 @@ export const metadata: Metadata = {
 /**
  * Regenera a página de tempos em tempos. Sem isto, se a API estivesse fora no
  * build, a versão sem preços ficaria congelada até o próximo deploy.
+ *
+ * **Tem de ser um número literal:** o Next lê esta exportação por análise
+ * estática e recusa o build se ela vier de uma constante importada. Mantenha
+ * igual ao `revalidate` do `fetch` em `lib/public-plans.ts`.
  */
-export const revalidate = PUBLIC_PLANS_REVALIDATE_SECONDS;
+export const revalidate = 3600;
 
 /**
  * Prazos e preços não são digitados aqui: vêm de `BILLING_POLICY` (os mesmos

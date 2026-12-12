@@ -11,8 +11,12 @@
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
-/** Quanto tempo a página guarda a lista antes de perguntar de novo à API. */
-export const PUBLIC_PLANS_REVALIDATE_SECONDS = 3600;
+/**
+ * Quanto tempo a página guarda a lista antes de perguntar de novo à API.
+ * `termos/page.tsx` repete este número como literal em `export const revalidate`
+ * (o Next não aceita constante ali): mude os dois juntos.
+ */
+const PUBLIC_PLANS_REVALIDATE_SECONDS = 3600;
 
 /** Uma API lenta não pode segurar o build nem a renderização da página. */
 const FETCH_TIMEOUT_MS = 5_000;
