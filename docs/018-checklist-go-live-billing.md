@@ -45,11 +45,15 @@ Cada um precisa de um responsável humano ou de código antes de crescer a base 
 1. **Exclusão de conta por e-mail.** Não existe tela nem endpoint (só o [plano 008](plans/008-account-deletion-lgpd-plan.md)).
    O texto diz que o pedido é por e-mail e que a exclusão ou anonimização é feita, preservando cobrança e fiscal.
 2. **Reembolso de 7 dias.** O código tem `refundPayment`, mas não há tela: é pedido por e-mail e feito por um operador.
-3. **Aviso de 30 dias antes de mudar o preço.** Não há envio automático desse aviso.
-4. **Preços escritos no texto dos Termos** (R$ 49,90 e R$ 499,00). Vêm do seed. Se mudar o preço de um plano,
-   mudar também a seção "Planos, preço e pagamento" e a data de atualização.
+3. **Aviso de 30 dias antes de mudar o preço.** Só vale se algum dia se reajustar quem já assina, e hoje o sistema não faz isso:
+   mudar o preço de um plano vale só para contratações novas (a assinatura mantém o valor contratado). Os Termos dizem exatamente isso,
+   e a tela de planos do `/ops` avisa. A ferramenta de reajuste (aviso aos assinantes, vigência, atualização no Asaas) só se constrói
+   quando houver decisão de reajustar ([plano 022](plans/022-pendencias-operacionais-cobranca.md), fase 4).
+4. **Preços nos Termos.** Vêm do banco (`GET /billing/public-plans`), com atualização de até 1 hora; se a API estiver fora, o texto
+   manda olhar a tela de contratação. Não há mais número para lembrar de trocar.
 5. **Cancelamento.** Feito em Minha Conta, Assinatura; vale ao fim do período pago (`BillingService.cancel`).
-6. **Carência de 3 dias** em cobrança recusada (`GRACE_DAYS`). Se mudar a constante, mudar o texto.
+6. **Carência de 3 dias** em cobrança recusada (`GRACE_DAYS`). O texto lê `BILLING_POLICY` e a API é amarrada por tipo a ela:
+   mudar um lado sem o outro não compila.
 
 ## Ordem sugerida
 

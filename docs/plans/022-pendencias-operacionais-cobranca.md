@@ -183,7 +183,9 @@ Reter por 5 anos só é verdade se algo apaga depois. Novo `BillingRetentionServ
 - o login e o refresh do usuário excluído falham;
 - a assinatura no Asaas está cancelada.
 
-## Fase 4: reajuste de preço (P agora, G se for preciso)
+## Fase 4: reajuste de preço (P agora, G se for preciso) ✅ itens 1 e 2 feitos
+
+> **Como ficou (PR 3):** a seção "Mudança de preço" dos Termos agora tem dois parágrafos: o valor contratado não muda enquanto a assinatura estiver ativa e a mudança de preço de plano vale para novas contratações; o reajuste de quem já assina, se vier, tem aviso de `priceChangeNoticeDays`. O texto antigo prometia que "o novo valor vale a partir da renovação seguinte ao aviso", como se o reajuste fosse automático. A tela de planos já tinha um aviso cinza discreto; virou um aviso âmbar que cita quantos assinantes ficam de fora e lembra que o painel não reajusta ninguém. Item 3 continua só como gatilho.
 
 **Hoje:** mudar o preço de um plano em `/ops/planos` vale só para checkouts novos ([ops-plans.service.ts:97](../../apps/api/src/ops/plans/ops-plans.service.ts#L97)). Quem já assina continua pagando o valor contratado, porque o Asaas cobra o que está gravado na assinatura. Ninguém é reajustado sem querer, então o aviso de 30 dias **não é necessário para o que o sistema faz hoje**.
 
