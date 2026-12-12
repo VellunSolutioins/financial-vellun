@@ -146,18 +146,25 @@ em `subscription_audits`, que sobrevive à conta.
 - `subscription_exemptions` é telefone de sócio/equipe, não de cliente.
 - Eventos de webhook que nunca foram ligados a uma assinatura e não citam o usuário não
   são achados; os que o citam são religados e saem pela retenção.
-- **Redis do agente**: a exclusão não o limpa, porque tudo expira sozinho em pouco tempo
-  (decisão da fase 3.4 do plano 022, depois de conferir os prazos no código):
-  - `conv:{telefone}` (estado da conversa): 30 minutos (`conversation_state_ttl_seconds`);
+- **Redis do agente**: a exclusão não o limpa, porque o estado por telefone expira sozinho em
+  pouco tempo (decisão da fase 3.4 do plano 022, depois de conferir os prazos no código).
+  Prazos **padrão**; se uma variável de ambiente os mudar, vale o novo valor:
+  - `conv:{telefone}` (estado da conversa): 30 minutos (`CONVERSATION_STATE_TTL_SECONDS`);
   - `quota:ai:{telefone}:{dia}` (contador de mensagens): 2 dias, só um número;
-  - `job:reply:{jobId}` (resposta já calculada): 24 horas (`job_dedupe_ttl_seconds`), sem telefone na chave;
-  - `group:{telefone}` (mensagens aguardando agrupamento): sem TTL, mas o flusher o esvazia em
-    até 30 segundos (`message_buffer_max_age_seconds`);
-  - `buffer:{telefone}`: backend antigo, desligado por padrão (`message_buffer_backend=memory`).
-- Redis, depois da exclusão: o número deixa de estar vinculado, então a mensagem seguinte é recusada antes
-  de entrar no agrupamento e nada novo é gravado por telefone. O teste
-  `apps/ai-agent/tests/test_redis_state_retention.py` falha se um desses prazos passar de um dia
-  (dois, para cota e resposta), para obrigar uma nova decisão: documentar ou criar a purga por telefone.
+  - `job:reply:{jobId}` (resposta já calculada): 24 horas (`JOB_DEDUPE_TTL_SECONDS`), sem telefone na chave;
+  - `proc:lock:{telefone}` (trava de processamento): 120 segundos;
+  - `dlq:notified:{telefone}` (aviso de falha já enviado): 10 minutos (`DLQ_USER_NOTICE_COOLDOWN_SECONDS`);
+  - `group:lock:{telefone}` (trava do agrupamento): 30 segundos;
+  - `group:{telefone}`, `group:first:{telefone}` e o telefone em `group:due` (mensagens aguardando
+    agrupamento): **sem TTL**. O grupo vence em 30 segundos (`MESSAGE_BUFFER_MAX_AGE_SECONDS`) e o
+    flusher o esvazia ao publicar. Se a publicação falhar (broker fora) ou o worker estiver parado,
+    o grupo fica no Redis, com o texto das mensagens, até o próximo flush bem-sucedido;
+  - `buffer:{telefone}`: backend antigo, desligado por padrão (`MESSAGE_BUFFER_BACKEND=memory`).
+- Redis, depois da exclusão: mensagem de texto do mesmo número ainda entra no agrupamento (a
+  checagem de vínculo só vem depois, no processamento, que responde "não vinculado"), e o
+  grupo some no flush seguinte. O teste `apps/ai-agent/tests/test_redis_state_retention.py` falha
+  se um desses prazos padrão passar do limite acima (um dia; dois, para cota e resposta), para
+  obrigar uma nova decisão: documentar ou criar a purga por telefone.
 - Nome em texto livre do PSP: sai quando tem 8 caracteres ou mais e bate com o nome
   cadastrado; um nome curto ou escrito de outro jeito pode ficar numa descrição ou mensagem
   de erro retida. Os campos de nome, e-mail, documento, telefone e endereço saem sempre.
