@@ -4,6 +4,7 @@ import { MailTemplate, MetricsService } from '../observability/metrics.service';
 import { MAIL_TRANSPORT } from './mail-transport';
 import type { MailDelivery, MailMessage, MailTransport } from './mail-transport';
 import { EmailChangedMail, emailChangedMessage } from './email-changed.template';
+import { RefundRequestedMail, refundRequestedMessage } from './refund-requested.template';
 import { PasswordChangedMail, passwordChangedMessage } from './password-changed.template';
 import { PasswordResetMail, passwordResetMessage } from './password-reset.template';
 
@@ -28,6 +29,10 @@ export class MailService {
 
   sendEmailChanged(mail: EmailChangedMail): Promise<void> {
     return this.deliver('email_changed', emailChangedMessage(mail));
+  }
+
+  sendRefundRequested(mail: RefundRequestedMail): Promise<void> {
+    return this.deliver('refund_requested', refundRequestedMessage(mail));
   }
 
   private async deliver(template: MailTemplate, message: MailMessage): Promise<void> {

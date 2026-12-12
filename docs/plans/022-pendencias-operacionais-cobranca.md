@@ -90,7 +90,19 @@ Perguntas a levar:
 
 **Fora desta fase (continuam digitados nos textos):** os 90 dias de retenção das mensagens e os 30 dias dos registros de login, citados na Privacidade. Vêm de `AI_CONTENT_RETENTION_DAYS` e do job de sessões, em outro serviço; entram em `policy.ts` quando alguém mexer nesses prazos.
 
-## Fase 2: reembolso pelo painel (M)
+## Fase 2: reembolso pelo painel (M) ✅ feita (falta o teste no sandbox)
+
+> **Como ficou (PR 4), com os desvios do plano:**
+>
+> - **Onde:** controller e serviços próprios em `apps/api/src/ops/billing/` (`GET` e `POST …/:id/refund` em `ops/billing/payments`) e página própria `/ops/reembolsos`, só para `ops_admin` no menu. Não entrou em `/ops/pagamentos`, que lista eventos de webhook e não pagamentos.
+> - **Guarda contra pedido duplicado:** em vez de "checar a auditoria e depois chamar", o serviço segura o lock da linha do pagamento (`SELECT … FOR UPDATE`) numa transação que checa a auditoria, chama o Asaas e grava a auditoria. A versão sem lock tinha corrida: dois cliques liam "não existe pedido" e os dois chamavam o Asaas. Teste de integração em Postgres real (dois `refund()` em paralelo, `refundPayment` chamado uma vez); sem a linha do lock, o teste falha.
+> - **Erro "já solicitado" do Asaas:** não é reconhecido por texto. Um erro do Asaas vira falha auditada (`failure`) com mensagem útil ao operador, e a guarda é o lock mais a auditoria.
+> - **Só estorno total.** Não há `amount` na API nem na tela (o comportamento do `PAYMENT_PARTIALLY_REFUNDED` não foi verificado).
+> - **Cancela a assinatura só se for o pagamento mais recente.** É a regra do webhook (`hasNewerDecisiveCharge`), e o modal e o e-mail dizem qual é o caso. Estornar cobrança antiga ou duplicada não cancela.
+> - **Prazo:** `REFUND_WINDOW_DAYS` na API, amarrado por tipo a `BILLING_POLICY.refundWindowDays`; dias de calendário em Brasília, último dia incluso; sem `paidAt` não é "fora", é "sem data".
+> - **E-mail** `refund-requested`, depois do commit e sem relançar: se não sair, o estorno continua válido e a tela avisa.
+> - **Checkout só aceita cartão** (`billingTypes: ['CREDIT_CARD']`), então não há PIX nem boleto a tratar.
+> - **Falta (é do Bruno):** teste ponta a ponta no sandbox (assinar, estornar, ver o webhook, assinatura `canceled`) e conferir que o webhook de **produção** do Asaas assina `PAYMENT_REFUNDED` e `PAYMENT_REFUND_IN_PROGRESS`.
 
 **Objetivo:** um operador cumpre o pedido de arrependimento sem SQL e sem abrir o Asaas.
 

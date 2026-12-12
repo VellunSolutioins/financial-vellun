@@ -31,6 +31,14 @@ export async function lockTransaction(tx: Db, transactionId: string) {
   await tx.$queryRaw`SELECT "id" FROM "transactions" WHERE "id" = ${transactionId} FOR UPDATE`;
 }
 
+/**
+ * Trava um pagamento: dois pedidos de estorno do mesmo pagamento esperam a vez, e
+ * o segundo enxerga o que o primeiro gravou.
+ */
+export async function lockPayment(tx: Db, paymentId: string) {
+  await tx.$queryRaw`SELECT "id" FROM "payments" WHERE "id" = ${paymentId} FOR UPDATE`;
+}
+
 /** Trava o cartão: pagamentos e posição inicial do mesmo cartão esperam a vez. */
 export async function lockCreditCard(tx: Db, creditCardId: string) {
   await tx.$queryRaw`SELECT "id" FROM "credit_cards" WHERE "id" = ${creditCardId} FOR UPDATE`;
