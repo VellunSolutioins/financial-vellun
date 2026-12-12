@@ -12,3 +12,10 @@ export const TRIAL_DAYS = 30;
  * projeto deixa de compilar.
  */
 export const GRACE_DAYS: (typeof BILLING_POLICY)['graceDays'] = 3;
+
+/**
+ * Prazo de arrependimento, em dias. Mesma amarra do `GRACE_DAYS`: os Termos o
+ * leem de `BILLING_POLICY.refundWindowDays`, e a tela de estorno do `/ops` usa
+ * este valor para dizer se o pedido está dentro ou fora.
+ */
+export const REFUND_WINDOW_DAYS: (typeof BILLING_POLICY)['refundWindowDays'] = 7;

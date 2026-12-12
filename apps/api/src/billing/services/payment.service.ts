@@ -8,7 +8,8 @@ import { DECISIVE_PAYMENT_STATUSES } from './subscription-state.service';
 export interface UpsertPaymentInput {
   /** PSP da cobrança: o id dela só é único junto com ele. */
   provider: string;
-  userId: string;
+  /** `null` na assinatura anonimizada (conta excluída): a cobrança segue registrada, sem dono. */
+  userId: string | null;
   subscriptionId: string | null;
   providerPaymentId: string;
   amount: string;

@@ -33,6 +33,7 @@ import { InternalModule } from './internal/internal.module';
 import { BillingModule } from './billing/billing.module';
 import { ObservabilityModule } from './observability/observability.module';
 import { OpsModule } from './ops/ops.module';
+import { PrivacyModule } from './privacy/privacy.module';
 
 @Module({
   imports: [
@@ -76,6 +77,7 @@ import { OpsModule } from './ops/ops.module';
     InternalModule,
     BillingModule,
     OpsModule,
+    PrivacyModule,
   ],
   controllers: [AppController],
   providers: [

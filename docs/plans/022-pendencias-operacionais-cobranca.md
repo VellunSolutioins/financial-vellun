@@ -56,9 +56,12 @@ Perguntas a levar:
 | "Precisa guardar quem pagou" | Revisar D1: em vez de anonimizar tudo, guardar um registro mínimo identificável (nome, documento, valor, data) numa tabela própria, com base legal e prazo na Privacidade. Muda a migration e o `AccountDeletionService`. |
 | Prazo maior para chargeback  | Prazo maior só para os pagamentos que tiveram contestação.                                                                                                                                                                |
 
-## Fase 0: e-mail de contato (P)
+## Fase 0: e-mail de contato (P) ✅ feita (menos o teste de envio real)
 
 **Objetivo:** o endereço existe de ponta a ponta e o prazo de 15 dias tem dono.
+
+> **Como ficou (PR 2):** itens 1 a 3 e 5 feitos. Desvios do plano: `MAIL_REPLY_TO` **vazio assume `contato@zeloo.app.br`** em vez de omitir o `Reply-To` (assim o Railway não precisa de variável nova para o comportamento certo); um valor que não parece e-mail impede a API de subir, só com `MAIL_PROVIDER=resend`. O procedimento está em [019](../019-atendimento-contato-e-pedidos-de-titular.md).
+> **Item 4 (entrega):** o DNS foi conferido (Zoho recebe no raiz, Resend envia por `send.`; DMARC `p=none` sem `rua`, melhoria sugerida no 019). O **teste real de envio e recebimento** (Gmail → caixa, reset → Gmail, Responder) é do Bruno, depois do deploy: roteiro no fim do 019.
 
 1. **Fonte única.** ✅ `CONTACT_EMAIL` já está em `packages/shared/src/policy.ts` (fase 1) e saiu de [company-info.tsx](../../apps/web/src/components/marketing/company-info.tsx). A API não importa valores do `shared`: nos templates de e-mail ela lê o endereço de uma constante própria, amarrada por tipo como o `GRACE_DAYS`.
 2. **E-mails do sistema.** Os três templates ([password-reset](../../apps/api/src/mail/password-reset.template.ts), [password-changed](../../apps/api/src/mail/password-changed.template.ts), [email-changed](../../apps/api/src/mail/email-changed.template.ts)) ganham um rodapé "Dúvidas? Escreva para contato@zeloo.app.br". O remetente continua `nao-responda@`.
@@ -87,7 +90,19 @@ Perguntas a levar:
 
 **Fora desta fase (continuam digitados nos textos):** os 90 dias de retenção das mensagens e os 30 dias dos registros de login, citados na Privacidade. Vêm de `AI_CONTENT_RETENTION_DAYS` e do job de sessões, em outro serviço; entram em `policy.ts` quando alguém mexer nesses prazos.
 
-## Fase 2: reembolso pelo painel (M)
+## Fase 2: reembolso pelo painel (M) ✅ feita (falta o teste no sandbox)
+
+> **Como ficou (PR 4), com os desvios do plano:**
+>
+> - **Onde:** controller e serviços próprios em `apps/api/src/ops/billing/` (`GET` e `POST …/:id/refund` em `ops/billing/payments`) e página própria `/ops/reembolsos`, só para `ops_admin` no menu. Não entrou em `/ops/pagamentos`, que lista eventos de webhook e não pagamentos.
+> - **Guarda contra pedido duplicado:** em vez de "checar a auditoria e depois chamar", o serviço segura o lock da linha do pagamento (`SELECT … FOR UPDATE`) numa transação que checa a auditoria, chama o Asaas e grava a auditoria. A versão sem lock tinha corrida: dois cliques liam "não existe pedido" e os dois chamavam o Asaas. Teste de integração em Postgres real (dois `refund()` em paralelo, `refundPayment` chamado uma vez); sem a linha do lock, o teste falha.
+> - **Erro "já solicitado" do Asaas:** não é reconhecido por texto. Um erro do Asaas vira falha auditada (`failure`) com mensagem útil ao operador, e a guarda é o lock mais a auditoria.
+> - **Só estorno total.** Não há `amount` na API nem na tela (o comportamento do `PAYMENT_PARTIALLY_REFUNDED` não foi verificado).
+> - **Cancela a assinatura só se for o pagamento mais recente.** É a regra do webhook (`hasNewerDecisiveCharge`), e o modal e o e-mail dizem qual é o caso. Estornar cobrança antiga ou duplicada não cancela.
+> - **Prazo:** `REFUND_WINDOW_DAYS` na API, amarrado por tipo a `BILLING_POLICY.refundWindowDays`; dias de calendário em Brasília, último dia incluso; sem `paidAt` não é "fora", é "sem data".
+> - **E-mail** `refund-requested`, depois do commit e sem relançar: se não sair, o estorno continua válido e a tela avisa.
+> - **Checkout só aceita cartão** (`billingTypes: ['CREDIT_CARD']`), então não há PIX nem boleto a tratar.
+> - **Falta (é do Bruno):** teste ponta a ponta no sandbox (assinar, estornar, ver o webhook, assinatura `canceled`) e conferir que o webhook de **produção** do Asaas assina `PAYMENT_REFUNDED` e `PAYMENT_REFUND_IN_PROGRESS`.
 
 **Objetivo:** um operador cumpre o pedido de arrependimento sem SQL e sem abrir o Asaas.
 
@@ -175,6 +190,13 @@ Reter por 5 anos só é verdade se algo apaga depois. Novo `BillingRetentionServ
 - **Teste:** com o relógio simulado, registro anônimo de 5 anos e 1 dia sai, de 4 anos e 11 meses fica, e o de usuário ativo nunca sai.
 - **Texto:** só depois que este job estiver no ar a Privacidade passa de "pelo prazo que a lei exige" para "por 5 anos" (junto do PR 6). O texto não promete o que o código ainda não faz.
 
+**Como ficou (PR 5, fases 3.1 e 3.5):** `AccountDeletionService` (`preview` e `execute`), migration `billing_retained_without_user`, `BillingRetentionService`, e-mail `account-deleted`, testes de integração (usuário completo, conversa sob contato de outro usuário, falha do Asaas aborta, falha de e-mail não desfaz, aviso tardio do PSP, retenção com relógio simulado) e teste de completude do schema. Detalhes e o que ficou fora da exclusão em [011](../011-retencao-e-backups.md#exclusão-de-conta-lgpd). Pontos que o plano não previa:
+
+- O vínculo `subscription_id` do evento de webhook é `SetNull`: a retenção apaga os **eventos antes da assinatura**, senão eles ficam órfãos.
+- Aviso tardio do PSP sobre assinatura sem dono: registra a cobrança e nada mais (sem reativar, sem cancelar no Asaas).
+- Reembolso de conta excluída continua possível dentro dos 7 dias; o painel mostra "(conta excluída)" e não há e-mail a enviar (`accountDeleted: true`).
+- Ficam para o PR 6: telas, exportação, script de último recurso e o ajuste do texto para "5 anos". Fica para o PR 7: Redis.
+
 **Aceite da fase:**
 
 - um usuário completo (lançamentos, cartão, fatura, WhatsApp, IA, assinatura no sandbox) é excluído e não sobra nada com o seu `userId` ou telefone;
@@ -183,7 +205,9 @@ Reter por 5 anos só é verdade se algo apaga depois. Novo `BillingRetentionServ
 - o login e o refresh do usuário excluído falham;
 - a assinatura no Asaas está cancelada.
 
-## Fase 4: reajuste de preço (P agora, G se for preciso)
+## Fase 4: reajuste de preço (P agora, G se for preciso) ✅ itens 1 e 2 feitos
+
+> **Como ficou (PR 3):** a seção "Mudança de preço" dos Termos agora tem dois parágrafos: o valor contratado não muda enquanto a assinatura estiver ativa e a mudança de preço de plano vale para novas contratações; o reajuste de quem já assina, se vier, tem aviso de `priceChangeNoticeDays`. O texto antigo prometia que "o novo valor vale a partir da renovação seguinte ao aviso", como se o reajuste fosse automático. A tela de planos já tinha um aviso cinza discreto; virou um aviso âmbar que cita quantos assinantes ficam de fora e lembra que o painel não reajusta ninguém. Item 3 continua só como gatilho.
 
 **Hoje:** mudar o preço de um plano em `/ops/planos` vale só para checkouts novos ([ops-plans.service.ts:97](../../apps/api/src/ops/plans/ops-plans.service.ts#L97)). Quem já assina continua pagando o valor contratado, porque o Asaas cobra o que está gravado na assinatura. Ninguém é reajustado sem querer, então o aviso de 30 dias **não é necessário para o que o sistema faz hoje**.
 

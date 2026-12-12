@@ -172,7 +172,9 @@ export class ChargeSyncService {
       await this.payments.upsertFromProvider(record, tx);
     }
 
-    const refunded = this.refundCancellation(sub, charge, decision, source);
+    const refunded =
+      this.refundCancellation(sub, charge, decision, source) ??
+      this.orphanCancellation(sub, charge, decision, source);
     const superseded = await this.olderLiveSubscriptions(tx, sub, charge, decision, source);
 
     return {
@@ -243,6 +245,8 @@ export class ChargeSyncService {
   ): Promise<Array<{ id: string; providerSubscriptionId: string }>> {
     if (source !== 'webhook' || decision.status !== PaymentStatus.paid) return [];
     if (decision.outcome === 'superseded') return [];
+    // `where: { userId: null }` casaria TODA assinatura anonimizada: sem dono não há "anteriores".
+    if (sub.userId === null) return [];
     const active =
       decision.effect.kind === 'activate' ||
       (decision.effect.kind === 'none' && sub.status === SubscriptionStatus.active);
@@ -351,6 +355,14 @@ export class ChargeSyncService {
       effect: { kind: 'none' },
     });
 
+    // Assinatura anonimizada (conta excluída, `userId` nulo): ainda chegam
+    // avisos dela — estorno, contestação, uma cobrança paga depois do cancelamento.
+    // A cobrança continua sendo registrada (é o que a retenção guarda), mas nada
+    // mais acontece: não há conta para dar ou tirar acesso, e uma ativação
+    // reabriria uma assinatura sem dono. (Uma cobrança **paga** ainda manda
+    // cancelar a assinatura no PSP: ver `orphanCancellation`.)
+    if (sub.userId === null) return none('recorded');
+
     // Estorno fica fora do atalho: a reconciliação pode ter registrado a
     // cobrança como estornada sem cancelar (`held`), e o aviso do webhook
     // chegando depois ainda precisa revogar o acesso. Não há risco em
@@ -434,6 +446,8 @@ export class ChargeSyncService {
     source: ChargeSource,
   ): string | null {
     if (source !== 'webhook' || decision.status !== PaymentStatus.refunded) return null;
+    // Conta excluída: a assinatura já foi cancelada no PSP pela exclusão.
+    if (sub.userId === null) return null;
     if (decision.outcome === 'superseded') return null;
 
     const canceled =
@@ -441,6 +455,26 @@ export class ChargeSyncService {
     // O id vem da cobrança quando a linha local ainda não foi vinculada — é o
     // caso do estorno da primeira cobrança.
     return canceled ? (charge.providerSubscriptionId ?? sub.providerSubscriptionId) : null;
+  }
+
+  /**
+   * Assinatura sem dono que ainda gera cobrança paga no PSP: cancelar lá.
+   *
+   * A exclusão cancela no PSP o que conhece, mas uma assinatura `pending` ainda
+   * não tem o id do PSP: se o checkout é pago depois da exclusão (ou no mesmo
+   * instante), o PSP cria a assinatura e passaria a cobrar todo mês de uma conta
+   * que não existe. É a primeira cobrança paga que revela o id. Cancelar de novo
+   * o que já foi cancelado é inofensivo.
+   */
+  private orphanCancellation(
+    sub: SubscriptionWithPlan,
+    charge: ProviderPayment,
+    decision: Decision,
+    source: ChargeSource,
+  ): string | null {
+    if (source !== 'webhook' || sub.userId !== null) return null;
+    if (decision.status !== PaymentStatus.paid) return null;
+    return charge.providerSubscriptionId ?? sub.providerSubscriptionId;
   }
 
   private recordOf(

@@ -20,6 +20,7 @@ const navItems = [
 
 /** Só para `ops_admin`: dados de pessoas (telefones) e concessão de acesso. */
 const adminNavItems = [
+  { href: '/ops/reembolsos', label: 'Reembolsos' },
   { href: '/ops/isencoes', label: 'Isenções' },
   { href: '/ops/operadores', label: 'Operadores' },
 ];

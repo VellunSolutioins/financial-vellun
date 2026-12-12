@@ -1,3 +1,4 @@
+import { contactFooterHtml, contactFooterText } from './mail-footer';
 import { MailMessage } from './mail-transport';
 
 export interface PasswordResetMail {
@@ -45,6 +46,8 @@ export function passwordResetMessage(mail: PasswordResetMail): MailMessage {
     'Ao trocar a senha, você sai da conta em todos os aparelhos.',
     '',
     'Se não foi você que pediu, ignore este e-mail: sua senha continua a mesma.',
+    '',
+    contactFooterText(),
   ].join('\n');
 
   const url = escapeHtml(mail.resetUrl);
@@ -62,6 +65,7 @@ export function passwordResetMessage(mail: PasswordResetMail): MailMessage {
           <p style="margin:0 0 16px;font-size:14px;color:#4b5563;">O link vale por ${validity} e só pode ser usado uma vez. Ao trocar a senha, você sai da conta em todos os aparelhos.</p>
           <p style="margin:0 0 16px;font-size:14px;color:#4b5563;">Se o botão não abrir, copie este endereço no navegador:<br><span style="word-break:break-all;">${url}</span></p>
           <p style="margin:0;font-size:14px;color:#4b5563;">Se não foi você que pediu, ignore este e-mail: sua senha continua a mesma.</p>
+          ${contactFooterHtml()}
         </td>
       </tr>
     </table>

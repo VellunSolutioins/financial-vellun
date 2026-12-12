@@ -14,10 +14,10 @@ import { maskPhone } from '../failures/failure-masking';
  */
 
 /** Campos de identidade pessoal nos contratos do PSP. */
-const EMAIL_KEYS = new Set(['email', 'customerEmail']);
-const DOCUMENT_KEYS = new Set(['cpfCnpj', 'cpf', 'cnpj', 'document', 'taxId']);
-const NAME_KEYS = new Set(['name', 'customerName', 'holderName', 'payerName']);
-const PHONE_KEYS = new Set(['phone', 'mobilePhone', 'phoneNumber']);
+export const EMAIL_KEYS = new Set(['email', 'customerEmail']);
+export const DOCUMENT_KEYS = new Set(['cpfCnpj', 'cpf', 'cnpj', 'document', 'taxId']);
+export const NAME_KEYS = new Set(['name', 'customerName', 'holderName', 'payerName']);
+export const PHONE_KEYS = new Set(['phone', 'mobilePhone', 'phoneNumber']);
 
 const MAX_DEPTH = 8;
 

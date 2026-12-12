@@ -1,6 +1,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
+import { BILLING_POLICY, formatDays } from '@financial-vellun/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -19,6 +20,11 @@ import { formatBRL, intervalLabel } from '@/lib/billing';
 import { CURRENCY_REGEX, currencyToNumber, formatCurrencyInput, maskCurrency } from '@/lib/masks';
 import { OpsApiError, opsApiClient } from '@/lib/ops-api-client';
 import type { OpsPlan } from '@/lib/ops-types';
+
+/** "O assinante atual" / "Os 12 assinantes atuais", para o aviso de preço. */
+function subscribersLabel(count: number): string {
+  return count === 1 ? 'O assinante atual' : `Os ${count} assinantes atuais`;
+}
 
 const schema = z.object({
   code: z
@@ -175,9 +181,16 @@ function PlanFormDialog({
         </div>
 
         {priceChanged && hasSubscriptions && (
-          <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground">
-            O preço novo vale para assinaturas novas. Quem já assina continua pagando o valor
-            contratado.
+          <p
+            role="note"
+            className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+          >
+            <strong>Vale só para novas contratações.</strong>{' '}
+            {subscribersLabel(plan?.subscriptionCount ?? 0)} continua
+            {(plan?.subscriptionCount ?? 0) === 1 ? '' : 'm'} pagando o valor contratado, e este
+            painel não reajusta ninguém. Reajustar quem já assina exige aviso de{' '}
+            {formatDays(BILLING_POLICY.priceChangeNoticeDays)} e uma ferramenta que ainda não
+            existe.
           </p>
         )}
 

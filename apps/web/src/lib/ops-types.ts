@@ -326,3 +326,39 @@ export const whatsappRejectionReasonLabels: Record<string, string> = {
   NAME_EMPLOYEE_ISSUE: 'O nome inclui o nome ou identificação de um funcionário.',
   NAME_ENDCLIENT_NOTRELATED: 'O nome é de outra empresa, sem relação comprovada com a sua.',
 };
+
+/** Um pagamento na tela de estorno (`GET /ops/billing/payments`). */
+export interface OpsBillingPayment {
+  id: string;
+  providerPaymentId: string | null;
+  /** Duas casas, ponto decimal: `"49.90"`. */
+  amount: string;
+  currency: string;
+  status: string;
+  paidAt: string | null;
+  daysSincePaid: number | null;
+  /** `null` sem data de pagamento. Informativo: fora do prazo ainda se pode estornar, com motivo. */
+  withinRefundWindow: boolean | null;
+  planName: string | null;
+  subscriptionStatus: string | null;
+  /** `null`: a conta foi excluída; só resta o registro de cobrança, sem dono. */
+  userId: string | null;
+  /** Mascarados, a não ser para quem tem permissão de dado sensível. Conta excluída: "(conta excluída)". */
+  userEmail: string;
+  userName: string;
+  refundRequested: boolean;
+  refundable: boolean;
+  refundBlockedReason: string | null;
+  /** Estornar cancela a assinatura quando concluir. `null` se não dá para dizer. */
+  cancelsSubscription: boolean | null;
+}
+
+export interface OpsRefundResult {
+  id: string;
+  outcome: 'requested';
+  withinRefundWindow: boolean | null;
+  cancelsSubscription: boolean | null;
+  emailSent: boolean;
+  /** Conta excluída: não havia a quem avisar, e isso não é falha. */
+  accountDeleted: boolean;
+}
