@@ -730,7 +730,9 @@ model Plan {
 
 model Subscription {
   id                       String             @id @default(uuid())
-  userId                   String             @map("user_id")
+  /// Nulo depois da exclusão da conta: a cobrança é retida sem identificar
+  /// ninguém (docs/plans/022, D1). Enquanto a conta existe, sempre preenchido.
+  userId                   String?            @map("user_id")
   planId                   String             @map("plan_id")
   /// PSP com que a assinatura foi contratada; nulo quando nenhum participou
   /// (plano gratuito). Os ids `provider*` so tem sentido junto com ele.
@@ -762,7 +764,7 @@ model Subscription {
   createdAt                DateTime           @default(now()) @map("created_at")
   updatedAt                DateTime           @updatedAt @map("updated_at")
 
-  user          User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user          User?                 @relation(fields: [userId], references: [id], onDelete: SetNull)
   plan          Plan                  @relation(fields: [planId], references: [id])
   payments      Payment[]
   audits        SubscriptionAudit[]
@@ -778,7 +780,8 @@ model Subscription {
 
 model Payment {
   id                String            @id @default(uuid())
-  userId            String            @map("user_id")
+  /// Nulo depois da exclusão da conta (ver `Subscription.userId`).
+  userId            String?           @map("user_id")
   subscriptionId    String?           @map("subscription_id")
   provider          String
   providerPaymentId String?           @map("provider_payment_id")
@@ -792,7 +795,7 @@ model Payment {
   createdAt         DateTime          @default(now()) @map("created_at")
   updatedAt         DateTime          @updatedAt @map("updated_at")
 
-  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user         User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
   subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
 
   @@unique([provider, providerPaymentId])

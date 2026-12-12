@@ -187,6 +187,16 @@ export class AsaasPaymentProvider implements PaymentProvider {
     return { id: refund.id ?? input.providerPaymentId, status: refund.status ?? 'requested' };
   }
 
+  async deleteCustomer(providerCustomerId: string): Promise<void> {
+    try {
+      await this.getClient().delete<unknown>(`/customers/${providerCustomerId}`);
+    } catch (error) {
+      // Já removido: o objetivo está cumprido.
+      if (error instanceof PaymentProviderError && error.kind === 'not_found') return;
+      throw error;
+    }
+  }
+
   async verifyWebhook(input: VerifyWebhookInput): Promise<VerifiedPaymentEvent> {
     const expected = this.config.get<string>('ASAAS_WEBHOOK_TOKEN');
     if (!expected) {

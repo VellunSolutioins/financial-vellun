@@ -246,6 +246,11 @@ async function categoryMap(userId: string, profileType: ProfileType) {
 
 async function removeTestUsers() {
   const emails = [TEST_USER.email, ...LEGACY_EMAILS];
+  // Assinaturas e pagamentos não saem com o usuário (SetNull): apagar à mão.
+  const donos = { user: { email: { in: emails } } };
+  await prisma.paymentWebhookEvent.deleteMany({ where: { subscription: donos } });
+  await prisma.payment.deleteMany({ where: donos });
+  await prisma.subscription.deleteMany({ where: donos });
   const removed = await prisma.user.deleteMany({ where: { email: { in: emails } } });
   await prisma.whatsappContact.deleteMany({
     where: { phoneNumber: TEST_USER.whatsapp },

@@ -62,7 +62,12 @@ function exigirAmbienteLocal(): void {
 }
 
 async function limpar(): Promise<void> {
-  // A cascata de `users` leva contatos, contas, lançamentos e assinaturas.
+  // A cascata de `users` leva contatos, contas e lançamentos. Assinaturas e
+  // pagamentos não: ficam sem dono (SetNull), para a retenção. Aqui, apagar à mão.
+  const donos = { user: { email: { endsWith: `@${DOMINIO}` } } };
+  await prisma.paymentWebhookEvent.deleteMany({ where: { subscription: donos } });
+  await prisma.payment.deleteMany({ where: donos });
+  await prisma.subscription.deleteMany({ where: donos });
   const { count } = await prisma.user.deleteMany({
     where: { email: { endsWith: `@${DOMINIO}` } },
   });

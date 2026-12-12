@@ -42,9 +42,11 @@ O plano para fechar todos está em [022-pendencias-operacionais-cobranca.md](pla
 
 Cada um precisa de um responsável humano ou de código antes de crescer a base de clientes:
 
-1. **Exclusão de conta por e-mail.** Não existe tela nem endpoint (só o [plano 008](plans/008-account-deletion-lgpd-plan.md)).
-   O texto diz que o pedido é por e-mail e que a exclusão ou anonimização é feita, preservando cobrança e fiscal.
-2. **Reembolso de 7 dias.** O código tem `refundPayment`, mas não há tela: é pedido por e-mail e feito por um operador.
+1. **Exclusão de conta por e-mail.** O serviço existe (`AccountDeletionService`, [011](011-retencao-e-backups.md#exclusão-de-conta-lgpd)),
+   mas ainda **não há tela nem script** para acioná-lo: vêm no PR 6 do [plano 022](plans/022-pendencias-operacionais-cobranca.md).
+   Antes de usar em produção, conferir no sandbox que o Asaas aceita `DELETE /customers/{id}`.
+2. **Reembolso de 7 dias.** Pelo `/ops`, em Reembolsos (só `ops_admin`): estorno total, com justificativa, auditoria e e-mail ao cliente.
+   Falta o **teste ponta a ponta no sandbox** e conferir que o webhook de produção do Asaas inclui `PAYMENT_REFUNDED` e `PAYMENT_REFUND_IN_PROGRESS`.
 3. **Aviso de 30 dias antes de mudar o preço.** Só vale se algum dia se reajustar quem já assina, e hoje o sistema não faz isso:
    mudar o preço de um plano vale só para contratações novas (a assinatura mantém o valor contratado). Os Termos dizem exatamente isso,
    e a tela de planos do `/ops` avisa. A ferramenta de reajuste (aviso aos assinantes, vigência, atualização no Asaas) só se constrói

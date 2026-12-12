@@ -92,10 +92,17 @@ Ajuste o nome e o que for específico. Todas assinam como "Equipe Zeloo".
 >
 > Equipe Zeloo
 
-**Como fazer o estorno:** até o PR 4 do plano 022 não há tela no painel `/ops`.
-O estorno é feito no **painel do Asaas** (cobrança → estornar). O sistema
-percebe pelo webhook `PAYMENT_REFUNDED` e cancela a assinatura sozinho.
-Depois de estornar, conferir em `/ops` que a assinatura passou a cancelada.
+**Como fazer o estorno:** no painel `/ops`, em **Reembolsos** (só `ops_admin`).
+Busque pelo e-mail do cliente (exige a permissão de dados sensíveis) ou pelo id
+do pagamento, confira o selo "dentro/fora dos 7 dias" e clique em **Reembolsar**.
+A tela pede uma justificativa, que fica na auditoria, e avisa o cliente por e-mail.
+
+O estorno é **total** e só **pede** o reembolso ao Asaas: o status do pagamento e
+o cancelamento da assinatura mudam quando o Asaas conclui (o webhook
+`PAYMENT_REFUNDED`), em alguns dias. Até lá o cliente continua com acesso. Se a
+tela mostrar "O estorno já foi pedido", não repita: aguarde. Se o Asaas não
+responder, confira no painel do Asaas se o estorno foi criado antes de tentar de
+novo. Estorno parcial não existe na tela; se for preciso, é no painel do Asaas.
 
 Fora dos 7 dias:
 
@@ -148,6 +155,14 @@ uma exportação da conta e **enviar só para o e-mail cadastrado**.
 > assinatura}. Se algo continuar diferente do que você esperava, é só responder.
 >
 > Equipe Zeloo
+
+**Atenção ao estornar uma cobrança em duplicidade:** estornar o pagamento **mais
+recente** da assinatura cancela a assinatura quando o estorno conclui (é a regra
+do webhook, a mesma do estorno feito direto no Asaas). A tela de Reembolsos diz
+no modal se este é o caso. Para devolver só a cobrança repetida **sem** cancelar,
+estorne a mais antiga: estornar uma cobrança que não é a mais recente não cancela
+nada. Se as duas forem iguais e recentes, avise o cliente antes que a assinatura
+será cancelada e precisará ser contratada de novo.
 
 ### Dúvida geral
 

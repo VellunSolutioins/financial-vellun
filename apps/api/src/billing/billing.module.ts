@@ -64,6 +64,9 @@ import { WebhookProcessor } from './webhook/webhook.processor';
     SubscriptionService,
     ActiveSubscriptionGuard,
     PAYMENT_PROVIDER,
+    // A tela de estorno do /ops diz se o estorno vai cancelar a assinatura, e
+    // a resposta e a mesma que o webhook usa (`hasNewerDecisiveCharge`).
+    PaymentService,
     // Exportado para a area de operacoes: a recuperacao de um evento esgotado
     // roda uma tentativa DE VERDADE, pelo mesmo caminho do webhook, em vez de
     // so mexer no status.
