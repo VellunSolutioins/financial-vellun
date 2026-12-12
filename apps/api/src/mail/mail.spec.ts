@@ -94,6 +94,52 @@ describe('createMailTransport', () => {
     );
     expect(() => createMailTransport(config({ MAIL_PROVIDER: 'smtp' }))).toThrow(/inválido/);
   });
+
+  describe('Reply-To (MAIL_REPLY_TO)', () => {
+    const RESEND = { MAIL_PROVIDER: 'resend', RESEND_API_KEY: 're_x', MAIL_FROM: 'a <a@b.com>' };
+    const message = { to: 'a@b.com', subject: 'Assunto', text: 'texto', html: '<p>html</p>' };
+    let fetchSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true } as Response);
+    });
+    afterEach(() => fetchSpy.mockRestore());
+
+    /** O que o transporte realmente manda ao Resend como `reply_to`. */
+    async function sentReplyTo(values: Record<string, string | undefined>) {
+      await createMailTransport(config({ ...RESEND, ...values })).send(message);
+      return JSON.parse(fetchSpy.mock.calls[0][1].body).reply_to;
+    }
+
+    it('sem a variável, a resposta vai para o contato oficial, não para nao-responda@', async () => {
+      expect(await sentReplyTo({})).toBe('contato@zeloo.app.br');
+    });
+
+    it('variável vazia ou só espaços também cai no contato oficial', async () => {
+      expect(await sentReplyTo({ MAIL_REPLY_TO: '' })).toBe('contato@zeloo.app.br');
+      fetchSpy.mockClear();
+      expect(await sentReplyTo({ MAIL_REPLY_TO: '   ' })).toBe('contato@zeloo.app.br');
+    });
+
+    it('a variável substitui o padrão (sem espaços nas pontas)', async () => {
+      expect(await sentReplyTo({ MAIL_REPLY_TO: '  suporte@exemplo.com  ' })).toBe(
+        'suporte@exemplo.com',
+      );
+    });
+
+    it.each(['sem-arroba', 'a@b', 'Nome <a@b.com>', 'a b@c.com', '@c.com'])(
+      'valor que não é um e-mail simples derruba a subida: %s',
+      (value) => {
+        expect(() => createMailTransport(config({ ...RESEND, MAIL_REPLY_TO: value }))).toThrow(
+          /MAIL_REPLY_TO inválido/,
+        );
+      },
+    );
+
+    it('em dev (transporte log) a variável não é exigida nem validada', () => {
+      expect(() => createMailTransport(config({ MAIL_REPLY_TO: 'lixo' }))).not.toThrow();
+    });
+  });
 });
 
 describe('LogMailTransport', () => {
@@ -136,6 +182,18 @@ describe('ResendMailTransport', () => {
       text: 'texto',
       html: '<p>html</p>',
     });
+  });
+
+  it('com Reply-To configurado, manda `reply_to`; sem ele, o campo nem vai', async () => {
+    const withReplyTo = jest.fn().mockResolvedValue({ ok: true });
+    await new ResendMailTransport('k', 'x', withReplyTo as any, 'contato@zeloo.app.br').send(
+      message,
+    );
+    expect(JSON.parse(withReplyTo.mock.calls[0][1].body).reply_to).toBe('contato@zeloo.app.br');
+
+    const without = jest.fn().mockResolvedValue({ ok: true });
+    await new ResendMailTransport('k', 'x', without as any).send(message);
+    expect(Object.keys(JSON.parse(without.mock.calls[0][1].body))).not.toContain('reply_to');
   });
 
   it('falha quando o Resend recusa', async () => {
@@ -231,6 +289,59 @@ describe('emailChangedMessage', () => {
   it('escapa o nome no HTML', () => {
     const message = emailChangedMessage({ ...base, name: '<b>Joao</b>' });
     expect(message.html).not.toContain('<b>Joao');
+  });
+});
+
+describe('rodapé de contato nos e-mails do sistema', () => {
+  const resetMail = {
+    to: 'joao@example.com',
+    name: 'Joao',
+    resetUrl: RESET_URL,
+    expiresInMinutes: 60,
+  };
+  const changedMail = {
+    to: 'joao@example.com',
+    name: 'Joao',
+    changedAt: new Date('2026-10-29T20:15:00Z'),
+    reason: 'reset' as const,
+    linkedPhone: null,
+    forgotPasswordUrl: 'http://localhost:3000/esqueci-senha',
+    accountUrl: 'http://localhost:3000/app/conta',
+  };
+  const emailChangedMail = {
+    to: 'joao@example.com',
+    name: 'Joao',
+    newEmailMasked: 'n***@example.org',
+    changedAt: new Date('2026-10-29T20:15:00Z'),
+    revertUrl: 'http://localhost:3000/recuperar-conta#token=abc',
+    revertValidDays: 7,
+  };
+
+  const templates: Array<[string, () => { text: string; html: string }]> = [
+    ['redefinição de senha', () => passwordResetMessage(resetMail)],
+    ['senha alterada', () => passwordChangedMessage(changedMail)],
+    [
+      'senha alterada, com WhatsApp vinculado',
+      () => passwordChangedMessage({ ...changedMail, linkedPhone: '(19) 99999-1234' }),
+    ],
+    ['e-mail trocado', () => emailChangedMessage(emailChangedMail)],
+  ];
+
+  it.each(templates)('%s: leva o contato no texto e no HTML (com mailto)', (_name, build) => {
+    const { text, html } = build();
+
+    expect(text).toContain('Dúvidas? Escreva para contato@zeloo.app.br.');
+    expect(html).toContain('href="mailto:contato@zeloo.app.br"');
+    // O rodapé fica dentro da célula do e-mail, depois do conteúdo e antes de fechá-la.
+    expect(html.indexOf('mailto:contato@zeloo.app.br')).toBeGreaterThan(
+      html.indexOf('<td style="padding:32px 24px'),
+    );
+    expect(html.indexOf('mailto:contato@zeloo.app.br')).toBeLessThan(html.indexOf('</td>'));
+  });
+
+  it.each(templates)('%s: o rodapé é a última linha do texto', (_name, build) => {
+    const lines = build().text.split('\n');
+    expect(lines[lines.length - 1]).toBe('Dúvidas? Escreva para contato@zeloo.app.br.');
   });
 });
 

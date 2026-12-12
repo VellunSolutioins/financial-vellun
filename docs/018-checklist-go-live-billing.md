@@ -23,8 +23,8 @@ itens que não são código e que o [rollout](004-billing-rollout.md) lista como
 ## Dependem de você (fora do código)
 
 | Item                           | O que fazer                                                                                                                                 | Status   |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| Caixa `contato@zeloo.app.br`   | Criar e monitorar. Os textos já prometem resposta em 15 dias.                                                                               | Pendente |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| Caixa `contato@zeloo.app.br`   | Criada (Zoho). Rotina e modelos em [019](019-atendimento-contato-e-pedidos-de-titular.md). Falta o teste de envio/recebimento real e definir um substituto. | Em andamento |
 | Revisão por advogado           | Levar Termos e Privacidade. Pontos a validar: arrependimento, reajuste com 30 dias de aviso, base legal, transferência internacional.       | Pendente |
 | NFS-e                          | Falar com o contador: enquadramento, município, emissão da nota. O recibo do Asaas não substitui a nota. O Asaas oferece emissão integrada. | Pendente |
 | DPA / suboperadores do Asaas   | Ler o que o Asaas diz sobre dados no contrato aceito na abertura da conta.                                                                  | Pendente |
