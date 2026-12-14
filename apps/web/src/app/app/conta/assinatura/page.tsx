@@ -19,6 +19,7 @@ import {
   getSubscription,
   intervalLabel,
   paymentFailureText,
+  refundNoticeText,
   statusMeta,
 } from '@/lib/billing';
 
@@ -86,10 +87,14 @@ export default function AssinaturaPage() {
   };
 
   const handleCancel = async () => {
+    const keepAccess = 'Você continuará com acesso até o fim do período já pago.';
     const ok = await confirm({
       title: 'Cancelar assinatura',
-      description:
-        'Você continuará com acesso até o fim do período já pago. Deseja realmente cancelar?',
+      // Dentro do prazo de arrependimento, quem cancela precisa saber que o
+      // reembolso é um pedido à parte: só cancelar não devolve o valor.
+      description: state?.refundWindow
+        ? `${keepAccess} ${refundNoticeText(state.refundWindow.daysLeft)} Deseja cancelar mesmo assim?`
+        : `${keepAccess} Deseja realmente cancelar?`,
       confirmText: 'Cancelar assinatura',
       cancelText: 'Voltar',
       variant: 'destructive',
@@ -327,7 +332,14 @@ function ManagementCard({
           ))}
         {state.cancelAtPeriodEnd && (
           <div className="rounded-md border border-input bg-muted/50 px-3 py-2 text-sm text-foreground">
-            Cancelamento programado. Seu acesso continua até {formatDate(state.currentPeriodEnd)}.
+            <p>
+              Cancelamento programado. Seu acesso continua até {formatDate(state.currentPeriodEnd)}.
+            </p>
+            {state.refundWindow && (
+              <p className="mt-2 text-muted-foreground">
+                {refundNoticeText(state.refundWindow.daysLeft)}
+              </p>
+            )}
           </div>
         )}
 

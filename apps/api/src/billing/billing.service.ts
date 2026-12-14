@@ -1,9 +1,11 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { BillingInterval, SubscriptionStatus } from '@prisma/client';
+import { BillingInterval, PaymentStatus, SubscriptionStatus } from '@prisma/client';
 
 import { webUrl } from '../common/web-url.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { REFUND_WINDOW_DAYS } from './billing.constants';
+import { refundWindowOf } from './refund-window';
 import { CreateCheckoutDto } from './dto/create-checkout.dto';
 import {
   CustomerProfileField,
@@ -106,8 +108,34 @@ export class BillingService {
       // A tela bloqueia a assinatura enquanto houver pendência; a regra é a
       // mesma que o checkout aplica.
       missingBillingFields: await this.missingBillingFieldsOf(userId, subscription),
+      refundWindow: await this.refundWindowOf(subscription),
       access,
     };
+  }
+
+  /**
+   * Quanto resta do prazo de arrependimento da assinatura em vigor, para a tela
+   * avisar, ao cancelar, que o reembolso se pede à parte (cancelar não devolve o
+   * valor). É informativo: quem estorna é o `/ops`, a pedido do cliente.
+   *
+   * O prazo conta da **primeira** cobrança paga desta assinatura (é o que os Termos
+   * prometem); renovações não reabrem o direito. `null` fora da janela, sem
+   * cobrança paga ou com a assinatura fora de vigor. `daysLeft` 0 = último dia.
+   */
+  private async refundWindowOf(subscription: CurrentSubscription) {
+    if (!subscription || !CANCELABLE_STATUSES.includes(subscription.status)) return null;
+    const first = await this.prisma.payment.findFirst({
+      where: {
+        subscriptionId: subscription.id,
+        status: PaymentStatus.paid,
+        paidAt: { not: null },
+      },
+      orderBy: { paidAt: 'asc' },
+      select: { paidAt: true },
+    });
+    const window = refundWindowOf(first?.paidAt ?? null);
+    if (!window.withinRefundWindow || window.daysSincePaid === null) return null;
+    return { daysLeft: REFUND_WINDOW_DAYS - window.daysSincePaid };
   }
 
   /**

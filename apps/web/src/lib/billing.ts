@@ -1,4 +1,10 @@
-import type { CustomerProfileField, PaymentFailureReason } from '@financial-vellun/shared';
+import {
+  BILLING_POLICY,
+  CONTACT_EMAIL,
+  formatDays,
+  type CustomerProfileField,
+  type PaymentFailureReason,
+} from '@financial-vellun/shared';
 
 import { apiClient } from './api-client';
 
@@ -56,7 +62,30 @@ export interface SubscriptionState {
    * pagamentos). Enquanto houver algum, a tela não abre checkout.
    */
   missingBillingFields: CustomerProfileField[];
+  /**
+   * Presente só enquanto a primeira cobrança paga está dentro do prazo de
+   * arrependimento. `daysLeft` 0 = hoje é o último dia.
+   */
+  refundWindow: { daysLeft: number } | null;
   access: SubscriptionAccess;
+}
+
+/**
+ * Aviso de que, dentro do prazo de arrependimento, o reembolso se pede à parte:
+ * cancelar só interrompe as próximas cobranças e não devolve o valor.
+ */
+export function refundNoticeText(daysLeft: number): string {
+  const prazo =
+    daysLeft <= 0
+      ? 'hoje é o último dia'
+      : daysLeft === 1
+        ? 'resta 1 dia'
+        : `restam ${formatDays(daysLeft)}`;
+  return (
+    `Você está dentro do prazo de arrependimento de ${formatDays(BILLING_POLICY.refundWindowDays)} (${prazo}). ` +
+    `Cancelar não devolve o valor: para receber de volta o valor integral, peça o reembolso em ${CONTACT_EMAIL}. ` +
+    'Com o reembolso, o acesso termina na hora.'
+  );
 }
 
 export const getPlans = () => apiClient.get<Plan[]>('/billing/plans');
