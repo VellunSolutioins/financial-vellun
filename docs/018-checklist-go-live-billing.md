@@ -47,6 +47,7 @@ Cada um precisa de um responsável humano ou de código antes de crescer a base 
    Falta, no sandbox do Asaas, conferir que `DELETE /customers/{id}` funciona **e** se um estorno ainda é aceito depois dele.
 2. **Reembolso de 7 dias.** Pelo `/ops`, em Reembolsos (só `ops_admin`): estorno total, com justificativa, auditoria e e-mail ao cliente.
    Falta o **teste ponta a ponta no sandbox** e conferir que o webhook de produção do Asaas inclui `PAYMENT_REFUNDED` e `PAYMENT_REFUND_IN_PROGRESS`.
+   Cancelar pela tela **não** devolve o valor: dentro do prazo, o diálogo de cancelamento e o aviso de "Cancelamento programado" dizem ao cliente que o reembolso se pede por e-mail (`refundWindow` em `GET /billing/subscription`).
 3. **Aviso de 30 dias antes de mudar o preço.** Só vale se algum dia se reajustar quem já assina, e hoje o sistema não faz isso:
    mudar o preço de um plano vale só para contratações novas (a assinatura mantém o valor contratado). Os Termos dizem exatamente isso,
    e a tela de planos do `/ops` avisa. A ferramenta de reajuste (aviso aos assinantes, vigência, atualização no Asaas) só se constrói

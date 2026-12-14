@@ -29,6 +29,8 @@ function setup(env: Record<string, string | undefined> = {}) {
     },
     // Pagamento de checkout anterior em análise: nenhum, salvo o teste dizer.
     subscription: { findFirst: jest.fn().mockResolvedValue(null) },
+    // Primeira cobrança paga da assinatura (prazo de arrependimento): nenhuma, salvo o teste dizer.
+    payment: { findFirst: jest.fn().mockResolvedValue(null) },
   };
   const subscriptions = {
     getActivePlans: jest.fn(),
@@ -371,6 +373,68 @@ describe('BillingService.getSubscriptionState', () => {
     access.currentSubscription.mockResolvedValue({ id: 's1', status: 'active', plan: PLAN });
 
     expect((await service.getSubscriptionState('u1')).lastPaymentFailure).toBeNull();
+  });
+
+  describe('prazo de arrependimento (a tela avisa, ao cancelar, que o reembolso se pede à parte)', () => {
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+
+    function withFirstPayment(paidAt: Date | null, status = 'active') {
+      const ctx = setup();
+      ctx.access.currentSubscription.mockResolvedValue({ id: 's1', status, plan: PLAN });
+      ctx.prisma.payment.findFirst.mockResolvedValue(paidAt ? { paidAt } : null);
+      return ctx;
+    }
+
+    it('pagou agora: sobram os 7 dias', async () => {
+      const { service } = withFirstPayment(new Date());
+      expect((await service.getSubscriptionState('u1')).refundWindow).toEqual({ daysLeft: 7 });
+    });
+
+    it('pagou há 3 dias: sobram 4', async () => {
+      const { service } = withFirstPayment(daysAgo(3));
+      expect((await service.getSubscriptionState('u1')).refundWindow).toEqual({ daysLeft: 4 });
+    });
+
+    it('no 7º dia ainda vale, com 0 dias de sobra (hoje é o último)', async () => {
+      const { service } = withFirstPayment(daysAgo(7));
+      expect((await service.getSubscriptionState('u1')).refundWindow).toEqual({ daysLeft: 0 });
+    });
+
+    it('depois do 7º dia, não há aviso', async () => {
+      const { service } = withFirstPayment(daysAgo(9));
+      expect((await service.getSubscriptionState('u1')).refundWindow).toBeNull();
+    });
+
+    it('sem cobrança paga (ex.: assinatura gratuita), não há aviso', async () => {
+      const { service } = withFirstPayment(null);
+      expect((await service.getSubscriptionState('u1')).refundWindow).toBeNull();
+    });
+
+    it('sem assinatura, não há aviso e não consulta pagamentos', async () => {
+      const { service, prisma } = setup();
+      expect((await service.getSubscriptionState('u1')).refundWindow).toBeNull();
+      expect(prisma.payment.findFirst).not.toHaveBeenCalled();
+    });
+
+    it.each(['pending', 'canceled', 'unpaid', 'expired'])(
+      'assinatura %s não está em vigor: sem aviso',
+      async (status) => {
+        const { service, prisma } = withFirstPayment(new Date(), status);
+        expect((await service.getSubscriptionState('u1')).refundWindow).toBeNull();
+        expect(prisma.payment.findFirst).not.toHaveBeenCalled();
+      },
+    );
+
+    it('olha só a primeira cobrança paga desta assinatura', async () => {
+      const { service, prisma } = withFirstPayment(new Date());
+      await service.getSubscriptionState('u1');
+      expect(prisma.payment.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { subscriptionId: 's1', status: 'paid', paidAt: { not: null } },
+          orderBy: { paidAt: 'asc' },
+        }),
+      );
+    });
   });
 
   describe('dados de cobrança que faltam (a tela bloqueia a assinatura com eles)', () => {
