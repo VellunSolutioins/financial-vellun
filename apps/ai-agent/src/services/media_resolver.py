@@ -47,8 +47,9 @@ UNSUPPORTED_MEDIA_MESSAGE = (
 #: Foto com `whatsapp_receipts` desligada (plano 021, Fase 0). Respondida antes
 #: do download e da visão: sem custo.
 RECEIPTS_DISABLED_MESSAGE = (
-    "Ainda não consigo ler foto de comprovante 📸. "
-    'Me mande o lançamento por texto ou áudio, por exemplo: "paguei 150 no Pix pro João".'
+    "Ainda estou aprendendo a ler comprovantes de pagamento 📸, "
+    "então por enquanto me mande o lançamento por texto ou áudio, "
+    'por exemplo: "paguei 150 no Pix pro João".'
 )
 
 
