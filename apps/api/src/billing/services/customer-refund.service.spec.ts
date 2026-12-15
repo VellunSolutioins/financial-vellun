@@ -222,6 +222,13 @@ describe('CustomerRefundService.request', () => {
     await expect(service.request('u1', 'pay-1')).rejects.toThrow('recusado');
   });
 
+  it('resposta ilegível do PSP: a reserva fica e o erro sobe como sem resposta', async () => {
+    const { service, provider, prisma } = build();
+    provider.refundPayment.mockRejectedValue(new TypeError('boom'));
+    await expect(service.request('u1', 'pay-1')).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(prisma.payment.update).not.toHaveBeenCalled();
+  });
+
   it('PSP aceitou: grava a confirmação', async () => {
     const { service, prisma } = build();
     await service.request('u1', 'pay-1');

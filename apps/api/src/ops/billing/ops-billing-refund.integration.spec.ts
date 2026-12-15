@@ -304,7 +304,7 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
       state,
       new PaymentService(prisma),
     );
-    const followUp = new RefundFollowUpService(prisma, charges, audit, psp as any);
+    const followUp = new RefundFollowUpService(prisma, charges, audit, {} as any, psp as any);
 
     await followUp.run(new Date(Date.now() + 6 * 60_000));
 

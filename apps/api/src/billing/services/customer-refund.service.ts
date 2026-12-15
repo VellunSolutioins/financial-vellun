@@ -46,7 +46,7 @@ export interface CustomerRefund {
  * chamada acontece fora dela: não prende conexão nem linha enquanto o PSP
  * responde, e não disputa locks com o webhook. Recusa definitiva tira a reserva;
  * sem resposta, ela fica (o estorno pode ter sido criado) até o
- * `RefundFollowUpService` perguntar ao PSP.
+ * `RefundFollowUpService` perguntar ao PSP e, se não houver estorno, pedir de novo.
  *
  * **Não muda o status local**, como no `/ops`: quem muda é o webhook do PSP,
  * que também cancela a assinatura e encerra o acesso.
@@ -101,13 +101,19 @@ export class CustomerRefundService {
         providerPaymentId: payment.providerPaymentId as string,
       });
       providerStatus = refund.status;
-    } catch (error) {
-      if (error instanceof PaymentProviderError && error.kind !== 'unavailable') {
+    } catch (cause) {
+      // Erro que não veio do PSP como recusa (resposta ilegível, por exemplo):
+      // não dá para saber se o estorno foi criado.
+      const error =
+        cause instanceof PaymentProviderError
+          ? cause
+          : new PaymentProviderError('unavailable', (cause as Error).message, { cause });
+      if (error.kind !== 'unavailable') {
         await this.release(payment, error);
       } else {
         await this.record(payment.subscriptionId!, 'refund_unconfirmed', {
           paymentId: payment.id,
-          error: (error as Error).message,
+          error: error.message,
         });
       }
       throw error;
@@ -183,7 +189,10 @@ export class CustomerRefundService {
   }
 
   /** O PSP recusou: o pagamento volta a poder ser estornado. */
-  private async release(payment: { id: string; subscriptionId: string | null }, error: unknown) {
+  private async release(
+    payment: { id: string; subscriptionId: string | null },
+    error: PaymentProviderError,
+  ) {
     try {
       await this.prisma.payment.update({
         where: { id: payment.id },
@@ -197,7 +206,7 @@ export class CustomerRefundService {
     }
     await this.record(payment.subscriptionId!, 'refund_failed', {
       paymentId: payment.id,
-      error: error instanceof PaymentProviderError ? error.kind : 'unexpected',
+      error: error.kind,
     });
   }
 

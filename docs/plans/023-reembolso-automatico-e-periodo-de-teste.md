@@ -23,7 +23,8 @@ Data: 15/12/2026. Duas entregas, cada uma num PR.
   Recusa definitiva tira a reserva. Sem resposta, ela fica "em conferência".
 - `RefundFollowUpService` (a cada 10 minutos) pergunta ao PSP sobre os pedidos abertos:
   aplica o estorno concluído cujo aviso se perdeu, confirma o que está em andamento e
-  libera, após 30 minutos, o que nunca chegou lá (`payments.refund_confirmed_at`).
+  pede de novo, após 30 minutos, o que nunca chegou lá (`payments.refund_confirmed_at`).
+  Só libera quando o PSP recusa ou desfaz o estorno, com erro no log.
 - O status local continua mudando só pelo webhook.
 
 ## PR B: período de teste

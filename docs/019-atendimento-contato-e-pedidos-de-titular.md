@@ -111,9 +111,18 @@ responder, confira no painel do Asaas se o estorno foi criado antes de tentar de
 novo. Estorno parcial não existe na tela; se for preciso, é no painel do Asaas.
 Pedido do cliente que o Asaas não respondeu fica "em conferência": a cada 10
 minutos o sistema pergunta ao Asaas e confirma, aplica o estorno concluído ou,
-passados 30 minutos sem estorno lá, libera para pedir de novo. Pedido aceito que
-continua sem concluir depois de 10 dias gera um erro no log (`Estorno do
-pagamento ... pedido há mais de 10 dias`): confira no painel do Asaas.
+passados 30 minutos sem estorno lá, pede o estorno de novo (mesmo que os 7 dias
+já tenham passado: o cliente pediu dentro do prazo).
+
+Erros no log que pedem ação no painel do Asaas:
+
+- `Estorno do pagamento ... liberado`: o Asaas recusou a nova tentativa, ou
+  desfez um estorno aceito. O cliente não recebe aviso; faça o estorno pelo
+  `/ops` ou pelo painel e responda o cliente.
+- `continua sem resposta do PSP`: confira se o Asaas está no ar.
+- `pedido há mais de 10 dias`: o estorno não conclui; confira no painel.
+- `cancelada aqui, mas não no PSP`: cancele no Asaas a assinatura citada, senão
+  ela continua cobrando.
 
 Fora dos 7 dias:
 

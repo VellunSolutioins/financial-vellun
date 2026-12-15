@@ -184,7 +184,7 @@ export class AsaasPaymentProvider implements PaymentProvider {
       `/payments/${input.providerPaymentId}/refund`,
       input.amount ? { value: Number(input.amount) } : {},
     );
-    return { id: refund.id ?? input.providerPaymentId, status: refund.status ?? 'requested' };
+    return { id: refund?.id ?? input.providerPaymentId, status: refund?.status ?? 'requested' };
   }
 
   async deleteCustomer(providerCustomerId: string): Promise<void> {
