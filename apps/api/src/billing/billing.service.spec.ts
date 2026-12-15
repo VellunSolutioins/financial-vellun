@@ -1,6 +1,14 @@
-import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 
 import { BillingService } from './billing.service';
+import { PaymentProviderError } from './providers/payment-provider.errors';
 
 function setup(env: Record<string, string | undefined> = {}) {
   const provider = {
@@ -29,8 +37,6 @@ function setup(env: Record<string, string | undefined> = {}) {
     },
     // Pagamento de checkout anterior em análise: nenhum, salvo o teste dizer.
     subscription: { findFirst: jest.fn().mockResolvedValue(null) },
-    // Primeira cobrança paga da assinatura (prazo de arrependimento): nenhuma, salvo o teste dizer.
-    payment: { findFirst: jest.fn().mockResolvedValue(null) },
   };
   const subscriptions = {
     getActivePlans: jest.fn(),
@@ -54,14 +60,20 @@ function setup(env: Record<string, string | undefined> = {}) {
   const values: Record<string, string | undefined> = { WEB_URL: 'http://localhost:3000', ...env };
   const config = { get: jest.fn((key: string) => values[key]) };
 
+  // Sem direito a reembolso, salvo o teste dizer.
+  const refunds = {
+    stateFor: jest.fn().mockResolvedValue(null),
+    request: jest.fn().mockResolvedValue(undefined),
+  };
   const service = new BillingService(
     provider as any,
     prisma as any,
     subscriptions as any,
     access as any,
     config as any,
+    refunds as any,
   );
-  return { service, provider, prisma, subscriptions, access };
+  return { service, provider, prisma, subscriptions, access, refunds };
 }
 
 const PLAN = {
@@ -375,66 +387,41 @@ describe('BillingService.getSubscriptionState', () => {
     expect((await service.getSubscriptionState('u1')).lastPaymentFailure).toBeNull();
   });
 
-  describe('prazo de arrependimento (a tela avisa, ao cancelar, que o reembolso se pede à parte)', () => {
-    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+  describe('reembolso a que a assinatura dá direito', () => {
+    const refund = {
+      paymentId: 'pay-1',
+      daysLeft: 4,
+      automatic: true,
+      requested: false,
+      confirmed: false,
+    };
 
-    function withFirstPayment(paidAt: Date | null, status = 'active') {
+    function withRefund(status = 'active') {
       const ctx = setup();
       ctx.access.currentSubscription.mockResolvedValue({ id: 's1', status, plan: PLAN });
-      ctx.prisma.payment.findFirst.mockResolvedValue(paidAt ? { paidAt } : null);
+      ctx.refunds.stateFor.mockResolvedValue(refund);
       return ctx;
     }
 
-    it('pagou agora: sobram os 7 dias', async () => {
-      const { service } = withFirstPayment(new Date());
-      expect((await service.getSubscriptionState('u1')).refundWindow).toEqual({ daysLeft: 7 });
-    });
-
-    it('pagou há 3 dias: sobram 4', async () => {
-      const { service } = withFirstPayment(daysAgo(3));
-      expect((await service.getSubscriptionState('u1')).refundWindow).toEqual({ daysLeft: 4 });
-    });
-
-    it('no 7º dia ainda vale, com 0 dias de sobra (hoje é o último)', async () => {
-      const { service } = withFirstPayment(daysAgo(7));
-      expect((await service.getSubscriptionState('u1')).refundWindow).toEqual({ daysLeft: 0 });
-    });
-
-    it('depois do 7º dia, não há aviso', async () => {
-      const { service } = withFirstPayment(daysAgo(9));
-      expect((await service.getSubscriptionState('u1')).refundWindow).toBeNull();
-    });
-
-    it('sem cobrança paga (ex.: assinatura gratuita), não há aviso', async () => {
-      const { service } = withFirstPayment(null);
-      expect((await service.getSubscriptionState('u1')).refundWindow).toBeNull();
-    });
-
-    it('sem assinatura, não há aviso e não consulta pagamentos', async () => {
-      const { service, prisma } = setup();
-      expect((await service.getSubscriptionState('u1')).refundWindow).toBeNull();
-      expect(prisma.payment.findFirst).not.toHaveBeenCalled();
+    it('vai para a tela sem o id do pagamento', async () => {
+      const { service, refunds } = withRefund();
+      expect((await service.getSubscriptionState('u1')).refundWindow).toEqual({
+        daysLeft: 4,
+        automatic: true,
+        requested: false,
+        confirmed: false,
+      });
+      expect(refunds.stateFor).toHaveBeenCalledWith('u1', 's1');
     });
 
     it.each(['pending', 'canceled', 'unpaid', 'expired'])(
-      'assinatura %s não está em vigor: sem aviso',
+      'assinatura %s não está em vigor: sem reembolso, e nem consulta',
       async (status) => {
-        const { service, prisma } = withFirstPayment(new Date(), status);
+        const { service, refunds } = withRefund(status);
         expect((await service.getSubscriptionState('u1')).refundWindow).toBeNull();
-        expect(prisma.payment.findFirst).not.toHaveBeenCalled();
+        expect(refunds.stateFor).not.toHaveBeenCalled();
       },
     );
-
-    it('olha só a primeira cobrança paga desta assinatura', async () => {
-      const { service, prisma } = withFirstPayment(new Date());
-      await service.getSubscriptionState('u1');
-      expect(prisma.payment.findFirst).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { subscriptionId: 's1', status: 'paid', paidAt: { not: null } },
-          orderBy: { paidAt: 'asc' },
-        }),
-      );
-    });
   });
 
   describe('dados de cobrança que faltam (a tela bloqueia a assinatura com eles)', () => {
@@ -601,5 +588,120 @@ describe('BillingService.cancel', () => {
     const { service } = setup();
 
     await expect(service.cancel('u1')).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe('BillingService.cancel com pedido de reembolso', () => {
+  const sub = {
+    id: 's1',
+    status: 'active',
+    plan: PLAN,
+    provider: 'asaas',
+    providerSubscriptionId: 'sub_asaas',
+    cancelAtPeriodEnd: false,
+  };
+
+  function withRefund(refund: Record<string, unknown> | null) {
+    const ctx = setup();
+    ctx.access.currentSubscription.mockResolvedValue(sub);
+    ctx.refunds.stateFor.mockResolvedValue(refund);
+    return ctx;
+  }
+
+  const eligible = {
+    paymentId: 'pay-1',
+    daysLeft: 4,
+    automatic: true,
+    requested: false,
+    confirmed: false,
+  };
+
+  it('cancela a renovação e só então pede o estorno', async () => {
+    const { service, provider, refunds, subscriptions } = withRefund(eligible);
+
+    await service.cancel('u1', { refund: true });
+
+    expect(subscriptions.scheduleCancellation).toHaveBeenCalledWith('s1', 'user');
+    expect(refunds.request).toHaveBeenCalledWith('u1', 'pay-1');
+    expect(order(provider.cancelSubscription)).toBeLessThan(order(refunds.request));
+  });
+
+  it('sem pedir reembolso, não estorna mesmo com direito', async () => {
+    const { service, refunds } = withRefund(eligible);
+    await service.cancel('u1');
+    expect(refunds.request).not.toHaveBeenCalled();
+  });
+
+  it('já pedido (outra aba ou /ops): cancela a renovação e não pede de novo', async () => {
+    const { service, refunds, subscriptions } = withRefund({
+      ...eligible,
+      automatic: false,
+      requested: true,
+    });
+
+    await service.cancel('u1', { refund: true });
+
+    expect(subscriptions.scheduleCancellation).toHaveBeenCalled();
+    expect(refunds.request).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['sem direito', null],
+    ['limite da conta já usado', { ...eligible, automatic: false }],
+  ])('%s: 409 e nada é cancelado', async (_nome, refund) => {
+    const { service, provider, refunds, subscriptions } = withRefund(refund);
+
+    await expect(service.cancel('u1', { refund: true })).rejects.toBeInstanceOf(ConflictException);
+
+    expect(subscriptions.scheduleCancellation).not.toHaveBeenCalled();
+    expect(provider.cancelSubscription).not.toHaveBeenCalled();
+    expect(refunds.request).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'PSP sem resposta',
+      new PaymentProviderError('unavailable', 'timeout'),
+      ServiceUnavailableException,
+      'A renovação foi cancelada, mas ainda não conseguimos confirmar o pedido de reembolso.',
+    ],
+    [
+      'PSP recusou',
+      new PaymentProviderError('validation', 'recusado'),
+      BadGatewayException,
+      'A renovação foi cancelada, mas o pedido de reembolso não foi aceito.',
+    ],
+    [
+      'falha nossa antes do PSP',
+      new Error('banco'),
+      ServiceUnavailableException,
+      'A renovação foi cancelada, mas não conseguimos pedir o reembolso agora.',
+    ],
+    [
+      'o direito sumiu entre a tela e o clique',
+      new ConflictException('x'),
+      ConflictException,
+      'A renovação foi cancelada. O reembolso automático não está disponível',
+    ],
+  ])('%s: a renovação fica cancelada e a mensagem diz isso', async (_nome, erro, tipo, texto) => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, refunds, subscriptions } = withRefund(eligible);
+    refunds.request.mockRejectedValue(erro);
+
+    const result = service.cancel('u1', { refund: true });
+
+    await expect(result).rejects.toBeInstanceOf(tipo);
+    await expect(result).rejects.toThrow(texto);
+    expect(subscriptions.scheduleCancellation).toHaveBeenCalled();
+  });
+
+  it('quem já tinha só cancelado pode pedir o dinheiro depois, sem regravar a intenção', async () => {
+    const { service, access, refunds, subscriptions } = withRefund(eligible);
+    access.currentSubscription.mockResolvedValue({ ...sub, cancelAtPeriodEnd: true });
+
+    await service.cancel('u1', { refund: true });
+
+    expect(subscriptions.scheduleCancellation).not.toHaveBeenCalled();
+    expect(refunds.request).toHaveBeenCalledWith('u1', 'pay-1');
   });
 });

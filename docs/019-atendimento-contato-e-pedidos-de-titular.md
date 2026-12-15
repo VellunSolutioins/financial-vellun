@@ -83,6 +83,12 @@ Ajuste o nome e o que for específico. Todas assinam como "Equipe Zeloo".
 
 ### Reembolso (dentro de 7 dias do pagamento)
 
+Dentro do prazo, o cliente pode pedir sozinho em Minha Conta, Assinatura, ao
+cancelar (só na primeira cobrança paga da conta); ele recebe o e-mail automático
+e não precisa de resposta. Chegam por e-mail os pedidos de quem reassinou ou
+regularizou um pagamento, de quem já teve um reembolso, de quem não consegue
+entrar ou de quem prefere escrever: responda e estorne como abaixo.
+
 > Olá, {nome}.
 >
 > O seu pagamento de {valor}, feito em {data}, está dentro dos 7 dias de
@@ -100,9 +106,24 @@ A tela pede uma justificativa, que fica na auditoria, e avisa o cliente por e-ma
 O estorno é **total** e só **pede** o reembolso ao Asaas: o status do pagamento e
 o cancelamento da assinatura mudam quando o Asaas conclui (o webhook
 `PAYMENT_REFUNDED`), em alguns dias. Até lá o cliente continua com acesso. Se a
-tela mostrar "O estorno já foi pedido", não repita: aguarde. Se o Asaas não
-responder, confira no painel do Asaas se o estorno foi criado antes de tentar de
-novo. Estorno parcial não existe na tela; se for preciso, é no painel do Asaas.
+tela mostrar "O estorno já foi pedido", não repita: aguarde. Estorno parcial não
+existe na tela; se for preciso, é no painel do Asaas.
+
+Pedido que o Asaas não respondeu, do cliente ou do `/ops`, fica "em
+conferência": a cada 10 minutos o sistema pergunta ao Asaas e confirma, aplica o
+estorno concluído ou, passados 30 minutos sem estorno lá, pede o estorno de novo
+(mesmo que os 7 dias já tenham passado). O cliente recebe o e-mail quando o
+pedido é confirmado. Não há como cancelar pela tela um pedido em conferência.
+
+Erros no log que pedem ação no painel do Asaas:
+
+- `Estorno do pagamento ... liberado`: o Asaas recusou a nova tentativa, ou
+  desfez um estorno aceito. O cliente não recebe aviso; faça o estorno pelo
+  `/ops` ou pelo painel e responda o cliente.
+- `continua sem resposta do PSP`: confira se o Asaas está no ar.
+- `pedido há mais de 10 dias`: o estorno não conclui; confira no painel.
+- `cancelada aqui, mas não no PSP`: cancele no Asaas a assinatura citada, senão
+  ela continua cobrando.
 
 Fora dos 7 dias:
 

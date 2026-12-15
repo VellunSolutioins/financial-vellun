@@ -1,17 +1,30 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { BillingInterval, PaymentStatus, SubscriptionStatus } from '@prisma/client';
+import { BillingInterval, SubscriptionStatus } from '@prisma/client';
 
 import { webUrl } from '../common/web-url.util';
+import { CONTACT_EMAIL } from '../mail/mail.constants';
 import { PrismaService } from '../prisma/prisma.service';
-import { REFUND_WINDOW_DAYS } from './billing.constants';
-import { refundWindowOf } from './refund-window';
 import { CreateCheckoutDto } from './dto/create-checkout.dto';
+import { PaymentProviderError } from './providers/payment-provider.errors';
 import {
   CustomerProfileField,
   PAYMENT_PROVIDER,
   PaymentProvider,
 } from './providers/payment-provider.interface';
+import {
+  CustomerRefundService,
+  REFUND_UNAVAILABLE_MESSAGE,
+} from './services/customer-refund.service';
 import { SubscriptionAccessService } from './services/subscription-access.service';
 import { SubscriptionService } from './services/subscription.service';
 
@@ -64,6 +77,7 @@ export class BillingService {
     private readonly subscriptions: SubscriptionService,
     private readonly access: SubscriptionAccessService,
     private readonly config: ConfigService,
+    private readonly refunds: CustomerRefundService,
   ) {}
 
   listPlans() {
@@ -108,34 +122,21 @@ export class BillingService {
       // A tela bloqueia a assinatura enquanto houver pendência; a regra é a
       // mesma que o checkout aplica.
       missingBillingFields: await this.missingBillingFieldsOf(userId, subscription),
-      refundWindow: await this.refundWindowOf(subscription),
+      refundWindow: await this.refundStateOf(userId, subscription),
       access,
     };
   }
 
   /**
-   * Quanto resta do prazo de arrependimento da assinatura em vigor, para a tela
-   * avisar, ao cancelar, que o reembolso se pede à parte (cancelar não devolve o
-   * valor). É informativo: quem estorna é o `/ops`, a pedido do cliente.
-   *
-   * O prazo conta da **primeira** cobrança paga desta assinatura (é o que os Termos
-   * prometem); renovações não reabrem o direito. `null` fora da janela, sem
-   * cobrança paga ou com a assinatura fora de vigor. `daysLeft` 0 = último dia.
+   * O reembolso a que a assinatura em vigor dá direito, para a tela oferecer (ou
+   * explicar) ao cancelar. Sem o id do pagamento: o cliente não precisa dele.
    */
-  private async refundWindowOf(subscription: CurrentSubscription) {
+  private async refundStateOf(userId: string, subscription: CurrentSubscription) {
     if (!subscription || !CANCELABLE_STATUSES.includes(subscription.status)) return null;
-    const first = await this.prisma.payment.findFirst({
-      where: {
-        subscriptionId: subscription.id,
-        status: PaymentStatus.paid,
-        paidAt: { not: null },
-      },
-      orderBy: { paidAt: 'asc' },
-      select: { paidAt: true },
-    });
-    const window = refundWindowOf(first?.paidAt ?? null);
-    if (!window.withinRefundWindow || window.daysSincePaid === null) return null;
-    return { daysLeft: REFUND_WINDOW_DAYS - window.daysSincePaid };
+    const refund = await this.refunds.stateFor(userId, subscription.id);
+    if (!refund) return null;
+    const { daysLeft, automatic, requested, confirmed } = refund;
+    return { daysLeft, automatic, requested, confirmed };
   }
 
   /**
@@ -354,7 +355,7 @@ export class BillingService {
    * a reconciliação refaz o cancelamento lá enquanto a assinatura continuar
    * ativa, e repetir o pedido também o refaz.
    */
-  async cancel(userId: string) {
+  async cancel(userId: string, { refund = false }: { refund?: boolean } = {}) {
     const current = await this.access.currentSubscription(userId);
     if (!current) {
       throw new NotFoundException('Assinatura não encontrada');
@@ -364,6 +365,18 @@ export class BillingService {
     // pedido, cancelaria no PSP a assinatura que o usuário acabou de pagar.
     if (!CANCELABLE_STATUSES.includes(current.status)) {
       throw new BadRequestException('Não há assinatura em vigor para cancelar.');
+    }
+
+    // O direito ao reembolso é conferido antes de qualquer efeito: quem pediu
+    // "cancelar e receber de volta" não pode acabar só cancelado sem saber.
+    let refundPaymentId: string | null = null;
+    if (refund) {
+      const state = await this.refunds.stateFor(userId, current.id);
+      // Já pedido (tela desatualizada, outra aba, `/ops`): só falta cancelar a renovação.
+      if (!state?.requested) {
+        if (!state?.automatic) throw new ConflictException(REFUND_UNAVAILABLE_MESSAGE);
+        refundPaymentId = state.paymentId;
+      }
     }
 
     if (!current.cancelAtPeriodEnd) {
@@ -393,7 +406,45 @@ export class BillingService {
       }
     }
 
+    // Por último, com a renovação já cancelada: se o estorno falhar, nada mais é
+    // cobrado, e o cliente pode pedir de novo pela mesma tela.
+    if (refundPaymentId) await this.requestRefund(userId, refundPaymentId);
+
     return this.getSubscriptionState(userId);
+  }
+
+  /**
+   * A renovação já está cancelada quando isto roda: toda falha precisa dizer
+   * isso, senão o cliente entende que nada aconteceu.
+   */
+  private async requestRefund(userId: string, paymentId: string): Promise<void> {
+    try {
+      await this.refunds.request(userId, paymentId);
+    } catch (error) {
+      this.logger.error(`Reembolso do pagamento ${paymentId} falhou: ${(error as Error).message}`);
+      const canceled = 'A renovação foi cancelada';
+      if (error instanceof ConflictException) {
+        throw new ConflictException(`${canceled}. ${REFUND_UNAVAILABLE_MESSAGE}`);
+      }
+      // Sem resposta, o estorno pode ter sido criado: repetir não ajuda.
+      if (error instanceof PaymentProviderError && error.kind === 'unavailable') {
+        throw new ServiceUnavailableException(
+          `${canceled}, mas ainda não conseguimos confirmar o pedido de reembolso. ` +
+            'Vamos conferir automaticamente, não precisa pedir de novo. ' +
+            `Dúvidas: ${CONTACT_EMAIL}.`,
+        );
+      }
+      // Falha nossa (banco, por exemplo), antes de o PSP ser chamado.
+      if (!(error instanceof PaymentProviderError)) {
+        throw new ServiceUnavailableException(
+          `${canceled}, mas não conseguimos pedir o reembolso agora. ` +
+            `Tente de novo em alguns minutos ou escreva para ${CONTACT_EMAIL}.`,
+        );
+      }
+      throw new BadGatewayException(
+        `${canceled}, mas o pedido de reembolso não foi aceito. Escreva para ${CONTACT_EMAIL}.`,
+      );
+    }
   }
 
   /**

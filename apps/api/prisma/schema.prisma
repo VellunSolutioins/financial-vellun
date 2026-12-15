@@ -792,6 +792,12 @@ model Payment {
   dueAt             DateTime?         @map("due_at")
   paidAt            DateTime?         @map("paid_at")
   failedAt          DateTime?         @map("failed_at")
+  /// Quando o estorno total foi pedido ao PSP (pela tela do cliente ou pelo `/ops`).
+  /// O status só muda quando o webhook confirmar; é esta coluna que impede pedir de novo.
+  refundRequestedAt DateTime?         @map("refund_requested_at")
+  /// Quando o PSP aceitou o pedido. Nulo com o pedido gravado = sem resposta
+  /// ainda: `RefundFollowUpService` pergunta ao PSP e confirma ou libera.
+  refundConfirmedAt DateTime?         @map("refund_confirmed_at")
   createdAt         DateTime          @default(now()) @map("created_at")
   updatedAt         DateTime          @updatedAt @map("updated_at")
 

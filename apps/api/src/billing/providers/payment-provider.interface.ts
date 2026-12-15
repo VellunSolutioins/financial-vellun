@@ -105,6 +105,8 @@ export interface ProviderPayment {
   providerCustomerId: string | null;
   /** Checkout em que a assinatura foi contratada; vem em todas as cobranças dela. */
   providerCheckoutId: string | null;
+  /** Há um estorno em andamento no PSP: a cobrança ainda conta como paga. */
+  refundPending?: boolean;
 }
 
 export interface RefundPaymentInput {

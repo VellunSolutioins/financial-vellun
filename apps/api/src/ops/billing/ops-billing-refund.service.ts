@@ -53,12 +53,16 @@ const REFUND_TX_OPTIONS = { maxWait: 10_000, timeout: 30_000 } as const;
  *
  * **Pedido duplicado.** O status local não distingue "estorno pedido" de "pago"
  * (o adapter mantém `paid` em `REFUND_REQUESTED` e `REFUND_IN_PROGRESS`), então a
- * guarda é a auditoria: já existe um pedido com sucesso para este pagamento?
+ * guarda é `payments.refund_requested_at`, a mesma do pedido feito pelo cliente.
  * Checar e depois agir é corrida: dois cliques leem "não existe" e os dois
- * chamam o Asaas. Por isso a checagem, a chamada ao PSP e a auditoria rodam
+ * chamam o Asaas. Por isso a checagem, a chamada ao PSP e a gravação rodam
  * numa transação que segura o lock da linha do pagamento; o segundo pedido
- * espera, e quando entra já enxerga a auditoria do primeiro. É uma ação rara de
+ * espera, e quando entra já enxerga o que o primeiro gravou. É uma ação rara de
  * admin: segurar uma conexão por alguns segundos é um preço aceitável.
+ *
+ * **Sem resposta do PSP** o estorno pode ter sido criado. A marca é gravada sem
+ * confirmação, na mesma transação, e o `RefundFollowUpService` descobre o que
+ * houve: o cliente vê "em conferência" em vez de um botão para pedir de novo.
  *
  * Só estorno total. O estorno parcial gera `PAYMENT_PARTIALLY_REFUNDED`, que o
  * sistema trata como estorno: ainda não foi verificado o que o Asaas faz com
@@ -86,7 +90,7 @@ export class OpsBillingRefundService {
     let done: {
       result: RefundResult;
       mail: { to: string; name: string; amount: string; paidAt: Date | null } | null;
-    };
+    } | null;
     try {
       done = await this.prisma.$transaction(async (tx) => {
         await lockPayment(tx, paymentId);
@@ -100,16 +104,47 @@ export class OpsBillingRefundService {
         });
         if (!payment) throw new NotFoundException('Pagamento não encontrado.');
 
-        const requested = await this.payments.refundRequestedIds([payment.id]);
-        const blocked = this.payments.refundBlockedReason(payment, requested.has(payment.id));
+        const blocked = this.payments.refundBlockedReason(payment);
         if (blocked) throw new ConflictException(blocked);
 
         const window = refundWindowOf(payment.paidAt);
         const cancelsSubscription = await this.payments.cancelsSubscription(payment);
 
         // `refundBlockedReason` já garantiu que há `providerPaymentId`.
-        const providerRefund = await this.provider.refundPayment({
-          providerPaymentId: payment.providerPaymentId as string,
+        let providerRefund;
+        try {
+          providerRefund = await this.provider.refundPayment({
+            providerPaymentId: payment.providerPaymentId as string,
+          });
+        } catch (error) {
+          // Recusa definitiva: nada foi criado, e a transação é desfeita.
+          if (error instanceof PaymentProviderError && error.kind !== 'unavailable') throw error;
+          // Não dá para saber: a marca precisa sobreviver, então nada é lançado aqui.
+          await tx.payment.update({
+            where: { id: payment.id },
+            data: { refundRequestedAt: new Date(), refundConfirmedAt: null },
+          });
+          await this.audit.record(
+            {
+              operatorId: operator.id,
+              action: OPS_AUDIT_ACTIONS.paymentRefunded,
+              targetType: OPS_AUDIT_TARGETS.payment,
+              targetId: payment.id,
+              reason: `${reason} — sem resposta do Asaas, em conferência`,
+              result: OpsAuditResult.failure,
+              operationId,
+            },
+            tx,
+          );
+          this.logger.warn(
+            `Estorno do pagamento ${payment.id} sem resposta do PSP: ${(error as Error).message}`,
+          );
+          return null;
+        }
+        await tx.payment.update({
+          where: { id: payment.id },
+          // Gravado depois da resposta do PSP, na mesma transação: já nasce confirmado.
+          data: { refundRequestedAt: new Date(), refundConfirmedAt: new Date() },
         });
 
         await this.audit.record(
@@ -170,6 +205,13 @@ export class OpsBillingRefundService {
       throw error;
     }
 
+    if (done === null) {
+      throw new ServiceUnavailableException(
+        'O Asaas não respondeu. O pedido ficou em conferência: o sistema verifica em menos ' +
+          'de uma hora e pede de novo se o estorno não existir. Não repita.',
+      );
+    }
+
     // Depois do commit e sem relançar: o estorno já foi pedido, e um e-mail que
     // não saiu não pode virar "erro" para quem acabou de estornar.
     if (done.mail === null) return done.result;
@@ -196,10 +238,6 @@ export class OpsBillingRefundService {
       case 'validation':
         return new BadRequestException(
           'O Asaas recusou o estorno (por exemplo, pagamento já estornado ou fora do prazo do cartão). Confira o pagamento no painel do Asaas.',
-        );
-      case 'unavailable':
-        return new ServiceUnavailableException(
-          'O Asaas não respondeu. Confira no painel do Asaas se o estorno foi criado antes de tentar de novo.',
         );
       default:
         return new BadGatewayException('O Asaas não pôde fazer o estorno.');

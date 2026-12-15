@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, Inject } from '@nestjs/common';
 import { OpsAuditResult, PaymentStatus, Prisma } from '@prisma/client';
 
+import { refundBlockedReason, RefundablePayment } from '../../billing/refund-blocked';
 import { refundWindowOf } from '../../billing/refund-window';
 import { PaymentService } from '../../billing/services/payment.service';
 import {
@@ -34,7 +35,7 @@ export interface BillingPaymentItem {
   /** Mascarados, a não ser para quem tem `canViewSensitive`. */
   userEmail: string;
   userName: string;
-  /** Já houve um pedido de estorno bem-sucedido por aqui. O Asaas pode ainda não ter concluído. */
+  /** O estorno foi pedido (aqui ou pelo cliente); o Asaas pode não ter aceitado nem concluído. */
   refundRequested: boolean;
   refundable: boolean;
   refundBlockedReason: string | null;
@@ -103,10 +104,7 @@ export class OpsBillingPaymentsService {
       this.prisma.payment.count({ where }),
     ]);
 
-    const requested = await this.refundRequestedIds(rows.map((row) => row.id));
-    const items = await Promise.all(
-      rows.map((row) => this.toItem(row, requested.has(row.id), operator.canViewSensitive)),
-    );
+    const items = await Promise.all(rows.map((row) => this.toItem(row, operator.canViewSensitive)));
 
     // Só há o que revelar em pagamento que ainda tem dono.
     const owned = rows.find((row) => row.userId !== null);
@@ -124,31 +122,9 @@ export class OpsBillingPaymentsService {
     return { items, total, page, pageSize };
   }
 
-  /** Ids (dos informados) que já têm um estorno pedido com sucesso na auditoria. */
-  async refundRequestedIds(ids: string[]): Promise<Set<string>> {
-    if (ids.length === 0) return new Set();
-    const rows = await this.prisma.opsAuditLog.findMany({
-      where: {
-        action: OPS_AUDIT_ACTIONS.paymentRefunded,
-        result: OpsAuditResult.success,
-        targetId: { in: ids },
-      },
-      select: { targetId: true },
-    });
-    return new Set(rows.map((row) => row.targetId).filter((id): id is string => id !== null));
-  }
-
   /** Por que este pagamento não pode ser estornado agora; `null` se pode. */
-  refundBlockedReason(
-    payment: { provider: string; providerPaymentId: string | null; status: PaymentStatus },
-    alreadyRequested: boolean,
-  ): string | null {
-    if (payment.provider !== this.provider.name) return 'Pagamento de outro provedor.';
-    if (!payment.providerPaymentId) return 'Pagamento sem id no provedor.';
-    if (payment.status === PaymentStatus.refunded) return 'Já estornado.';
-    if (payment.status !== PaymentStatus.paid) return 'Só pagamento pago pode ser estornado.';
-    if (alreadyRequested) return 'O estorno já foi pedido. Aguarde o Asaas concluir.';
-    return null;
+  refundBlockedReason(payment: RefundablePayment): string | null {
+    return refundBlockedReason(payment, this.provider.name);
   }
 
   /** O estorno deste pagamento cancela a assinatura? Mesma regra do webhook. */
@@ -170,11 +146,10 @@ export class OpsBillingPaymentsService {
 
   private async toItem(
     row: Prisma.PaymentGetPayload<{ include: typeof INCLUDE }>,
-    alreadyRequested: boolean,
     reveal: boolean,
   ): Promise<BillingPaymentItem> {
     const window = refundWindowOf(row.paidAt);
-    const blocked = this.refundBlockedReason(row, alreadyRequested);
+    const blocked = this.refundBlockedReason(row);
     return {
       id: row.id,
       providerPaymentId: row.providerPaymentId,
@@ -189,7 +164,7 @@ export class OpsBillingPaymentsService {
       userId: row.userId,
       userEmail: row.user ? (reveal ? row.user.email : maskEmail(row.user.email)) : DELETED_ACCOUNT,
       userName: row.user ? (reveal ? row.user.name : maskName(row.user.name)) : DELETED_ACCOUNT,
-      refundRequested: alreadyRequested,
+      refundRequested: row.refundRequestedAt !== null,
       refundable: blocked === null,
       refundBlockedReason: blocked,
       cancelsSubscription: blocked === null ? await this.cancelsSubscription(row) : null,

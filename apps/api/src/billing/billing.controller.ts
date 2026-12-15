@@ -5,6 +5,7 @@ import { Request } from 'express';
 
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { BillingService } from './billing.service';
+import { CancelSubscriptionDto } from './dto/cancel-subscription.dto';
 import { CreateCheckoutDto } from './dto/create-checkout.dto';
 import { PaymentProviderErrorInterceptor } from './payment-provider-error.interceptor';
 
@@ -38,9 +39,10 @@ export class BillingController {
     return this.billingService.createCheckout(user.id, dto);
   }
 
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('cancel')
-  cancel(@Req() req: Request) {
+  cancel(@Req() req: Request, @Body() dto: CancelSubscriptionDto) {
     const user = req.user as any;
-    return this.billingService.cancel(user.id);
+    return this.billingService.cancel(user.id, { refund: dto.refund === true });
   }
 }

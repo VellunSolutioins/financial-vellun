@@ -85,7 +85,8 @@ function buildSections(plans: PublicPlan[] | null): LegalSection[] {
     {
       title: 'Arrependimento e reembolso',
       paragraphs: [
-        `Você pode desistir da contratação em até ${formatDays(refundWindowDays)} corridos a partir do pagamento da primeira cobrança, sem dar explicações, e recebe de volta o valor integral. Basta pedir por e-mail, em ${CONTACT_EMAIL}, a partir do e-mail cadastrado na sua conta. Esse é o direito de arrependimento previsto no Código de Defesa do Consumidor.`,
+        `Você pode desistir da contratação em até ${formatDays(refundWindowDays)} corridos a partir do pagamento da primeira cobrança, sem dar explicações, e recebe de volta o valor integral. Esse é o direito de arrependimento previsto no Código de Defesa do Consumidor.`,
+        `Você pode pedir na própria tela de Assinatura, ao cancelar, ou por e-mail, em ${CONTACT_EMAIL}, a partir do e-mail cadastrado na sua conta. O pedido pela tela vale para a primeira cobrança da sua conta; nos outros casos, peça por e-mail. Quando o estorno é concluído, a assinatura é cancelada e o acesso termina.`,
         'O reembolso é feito no mesmo cartão usado na compra. O prazo para o valor aparecer na fatura depende da operadora do cartão.',
         'Depois desse prazo, não há reembolso proporcional do período já pago: você pode cancelar e continuar usando até o fim dele.',
         'Se você for cobrado por engano, ou cobrado de novo depois de cancelar, devolvemos o valor. Escreva para o e-mail acima.',
@@ -154,7 +155,7 @@ export default async function TermosPage() {
   return (
     <LegalPage
       title="Termos de Serviço"
-      updatedAt="12 de dezembro de 2026"
+      updatedAt="15 de dezembro de 2026"
       sections={buildSections(plans)}
     />
   );
