@@ -207,8 +207,8 @@ export class OpsBillingRefundService {
 
     if (done === null) {
       throw new ServiceUnavailableException(
-        'O Asaas não respondeu. O pedido ficou em conferência: o sistema verifica em até ' +
-          '30 minutos e pede de novo se o estorno não existir. Não repita.',
+        'O Asaas não respondeu. O pedido ficou em conferência: o sistema verifica em menos ' +
+          'de uma hora e pede de novo se o estorno não existir. Não repita.',
       );
     }
 

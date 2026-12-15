@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { Payment, PaymentStatus } from '@prisma/client';
+import { Payment, PaymentStatus, SubscriptionStatus } from '@prisma/client';
 
 import { FINANCIAL_TX_OPTIONS } from '../common/db';
 import { MailService } from '../mail/mail.service';
@@ -256,23 +256,34 @@ export class RefundFollowUpService {
     }
   }
 
+  /**
+   * Mesma regra do `/ops`: o estorno de uma cobrança antiga, ou de uma
+   * assinatura já cancelada, não é o que encerra o acesso.
+   */
+  private async endsAccess(payment: Payment): Promise<boolean> {
+    if (!payment.subscriptionId) return false;
+    const subscription = await this.prisma.subscription.findUnique({
+      where: { id: payment.subscriptionId },
+      select: { status: true },
+    });
+    if (!subscription || subscription.status === SubscriptionStatus.canceled) return false;
+    return !(await this.payments.hasNewerDecisiveCharge(
+      payment.subscriptionId,
+      payment.providerPaymentId as string,
+      payment.dueAt,
+    ));
+  }
+
   private async notify(payment: PendingRefund): Promise<void> {
     if (!payment.user) return;
     try {
-      // Estorno de cobrança antiga (pelo `/ops`) não encerra o acesso.
-      const superseded =
-        !payment.subscriptionId ||
-        (await this.payments.hasNewerDecisiveCharge(
-          payment.subscriptionId,
-          payment.providerPaymentId as string,
-          payment.dueAt,
-        ));
+      const cancelsSubscription = await this.endsAccess(payment);
       await this.mail.sendRefundRequested({
         to: payment.user.email,
         name: payment.user.name,
         amount: payment.amount.toFixed(2),
         paidAt: payment.paidAt,
-        cancelsSubscription: !superseded,
+        cancelsSubscription,
       });
     } catch (error) {
       this.logger.warn(

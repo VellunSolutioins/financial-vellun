@@ -228,6 +228,15 @@ describe('RefundFollowUpService', () => {
     );
   });
 
+  it('assinatura já cancelada: o aviso não diz que o acesso vai terminar', async () => {
+    const { service, prisma, mail } = build(payment(), { status: 'paid', refundPending: true });
+    prisma.subscription.findUnique.mockResolvedValue({ status: 'canceled' });
+    await service.run(NOW);
+    expect(mail.sendRefundRequested).toHaveBeenCalledWith(
+      expect.objectContaining({ cancelsSubscription: false }),
+    );
+  });
+
   it('PSP fora do ar: nada muda, e o próximo ciclo tenta de novo', async () => {
     const { service, provider, prisma, charges } = build(payment(), { status: 'paid' });
     provider.getPayment.mockRejectedValue(new Error('timeout'));

@@ -35,7 +35,7 @@ export interface BillingPaymentItem {
   /** Mascarados, a não ser para quem tem `canViewSensitive`. */
   userEmail: string;
   userName: string;
-  /** Já houve um pedido de estorno bem-sucedido por aqui. O Asaas pode ainda não ter concluído. */
+  /** O estorno foi pedido (aqui ou pelo cliente); o Asaas pode não ter aceitado nem concluído. */
   refundRequested: boolean;
   refundable: boolean;
   refundBlockedReason: string | null;
