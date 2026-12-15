@@ -20,7 +20,10 @@ Data: 15/12/2026. Duas entregas, cada uma num PR.
 - O direito pela tela: primeira cobrança paga **da conta**, dentro do prazo, sem reembolso anterior.
   Regularizar um pagamento ou reassinar cria outra assinatura; esses pedidos vão por e-mail.
 - O pedido é reservado (`refund_requested_at`) numa transação curta, e o PSP é chamado fora dela.
-  Se falhar, a reserva sai e a falha fica na auditoria da assinatura.
+  Recusa definitiva tira a reserva. Sem resposta, ela fica "em conferência".
+- `RefundFollowUpService` (a cada 10 minutos) pergunta ao PSP sobre os pedidos abertos:
+  aplica o estorno concluído cujo aviso se perdeu, confirma o que está em andamento e
+  libera, após 30 minutos, o que nunca chegou lá (`payments.refund_confirmed_at`).
 - O status local continua mudando só pelo webhook.
 
 ## PR B: período de teste

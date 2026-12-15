@@ -388,7 +388,13 @@ describe('BillingService.getSubscriptionState', () => {
   });
 
   describe('reembolso a que a assinatura dá direito', () => {
-    const refund = { paymentId: 'pay-1', daysLeft: 4, automatic: true, requested: false };
+    const refund = {
+      paymentId: 'pay-1',
+      daysLeft: 4,
+      automatic: true,
+      requested: false,
+      confirmed: false,
+    };
 
     function withRefund(status = 'active') {
       const ctx = setup();
@@ -403,6 +409,7 @@ describe('BillingService.getSubscriptionState', () => {
         daysLeft: 4,
         automatic: true,
         requested: false,
+        confirmed: false,
       });
       expect(refunds.stateFor).toHaveBeenCalledWith('u1', 's1');
     });
@@ -601,7 +608,13 @@ describe('BillingService.cancel com pedido de reembolso', () => {
     return ctx;
   }
 
-  const eligible = { paymentId: 'pay-1', daysLeft: 4, automatic: true, requested: false };
+  const eligible = {
+    paymentId: 'pay-1',
+    daysLeft: 4,
+    automatic: true,
+    requested: false,
+    confirmed: false,
+  };
 
   it('cancela a renovação e só então pede o estorno', async () => {
     const { service, provider, refunds, subscriptions } = withRefund(eligible);
@@ -650,7 +663,7 @@ describe('BillingService.cancel com pedido de reembolso', () => {
       'PSP sem resposta',
       new PaymentProviderError('unavailable', 'timeout'),
       ServiceUnavailableException,
-      'A renovação foi cancelada, mas não conseguimos confirmar o pedido de reembolso.',
+      'A renovação foi cancelada, mas ainda não conseguimos confirmar o pedido de reembolso.',
     ],
     [
       'PSP recusou',

@@ -29,6 +29,8 @@ export interface CustomerRefund {
   automatic: boolean;
   /** Já foi pedido (por aqui ou pelo `/ops`) e o PSP ainda não concluiu. */
   requested: boolean;
+  /** O PSP aceitou o pedido. `false` com `requested`: ainda em conferência. */
+  confirmed: boolean;
 }
 
 /**
@@ -42,7 +44,9 @@ export interface CustomerRefund {
  * **O pedido é reservado antes de ir ao PSP.** Uma transação curta grava
  * `refund_requested_at` sob o lock do pagamento (a mesma trava do `/ops`), e a
  * chamada acontece fora dela: não prende conexão nem linha enquanto o PSP
- * responde, e não disputa locks com o webhook. Se o PSP falhar, a reserva sai.
+ * responde, e não disputa locks com o webhook. Recusa definitiva tira a reserva;
+ * sem resposta, ela fica (o estorno pode ter sido criado) até o
+ * `RefundFollowUpService` perguntar ao PSP.
  *
  * **Não muda o status local**, como no `/ops`: quem muda é o webhook do PSP,
  * que também cancela a assinatura e encerra o acesso.
@@ -78,6 +82,7 @@ export class CustomerRefundService {
       paymentId: payment.id,
       daysLeft: Math.max(0, REFUND_WINDOW_DAYS - window.daysSincePaid),
       requested: false,
+      confirmed: false,
       automatic:
         refundBlockedReason(payment, this.provider.name) === null &&
         (await this.isFirstChargeNeverRefunded(userId, payment.paidAt!, this.prisma)),
@@ -97,9 +102,17 @@ export class CustomerRefundService {
       });
       providerStatus = refund.status;
     } catch (error) {
-      await this.release(payment, error);
+      if (error instanceof PaymentProviderError && error.kind !== 'unavailable') {
+        await this.release(payment, error);
+      } else {
+        await this.record(payment.subscriptionId!, 'refund_unconfirmed', {
+          paymentId: payment.id,
+          error: (error as Error).message,
+        });
+      }
       throw error;
     }
+    await this.confirm(payment.id);
 
     // Daqui em diante o estorno está pedido: nada abaixo pode virar erro.
     await this.record(payment.subscriptionId!, 'refund_requested', {
@@ -148,13 +161,28 @@ export class CustomerRefundService {
 
       await tx.payment.update({
         where: { id: payment.id },
-        data: { refundRequestedAt: new Date() },
+        data: { refundRequestedAt: new Date(), refundConfirmedAt: null },
       });
       return payment;
     }, RESERVE_TX_OPTIONS);
   }
 
-  /** O PSP não aceitou (ou não respondeu): o pagamento volta a poder ser estornado. */
+  /** Falhar aqui não desfaz nada: o `RefundFollowUpService` confirma depois. */
+  private async confirm(paymentId: string) {
+    try {
+      await this.prisma.payment.update({
+        where: { id: paymentId },
+        data: { refundConfirmedAt: new Date() },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Estorno do pagamento ${paymentId} aceito, mas a confirmação não foi gravada: ` +
+          (error as Error).message,
+      );
+    }
+  }
+
+  /** O PSP recusou: o pagamento volta a poder ser estornado. */
   private async release(payment: { id: string; subscriptionId: string | null }, error: unknown) {
     try {
       await this.prisma.payment.update({
@@ -202,7 +230,13 @@ export class CustomerRefundService {
     );
     return superseded
       ? null
-      : { paymentId: pending.id, daysLeft: 0, automatic: false, requested: true };
+      : {
+          paymentId: pending.id,
+          daysLeft: 0,
+          automatic: false,
+          requested: true,
+          confirmed: pending.refundConfirmedAt !== null,
+        };
   }
 
   private firstPaidPayment(subscriptionId: string) {

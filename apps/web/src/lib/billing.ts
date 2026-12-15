@@ -74,6 +74,15 @@ export interface RefundWindow {
   automatic: boolean;
   /** Já pedido, aguardando o estorno ser concluído. */
   requested: boolean;
+  /** O processador de pagamentos aceitou o pedido; `false` = em conferência. */
+  confirmed: boolean;
+}
+
+/** Situação de um reembolso já pedido, como o cliente a lê. */
+export function refundStatusText(refund: RefundWindow): string {
+  return refund.confirmed
+    ? 'Reembolso solicitado. O valor volta no mesmo cartão, no prazo da operadora, e o acesso termina quando o estorno for concluído.'
+    : `Seu pedido de reembolso está em conferência com o processador de pagamentos. Não precisa pedir de novo; se o valor não aparecer na fatura, escreva para ${CONTACT_EMAIL}.`;
 }
 
 export function refundDaysLeftText(daysLeft: number): string {

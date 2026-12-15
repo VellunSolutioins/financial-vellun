@@ -112,7 +112,8 @@ export class OpsBillingRefundService {
         });
         await tx.payment.update({
           where: { id: payment.id },
-          data: { refundRequestedAt: new Date() },
+          // Gravado depois da resposta do PSP, na mesma transação: já nasce confirmado.
+          data: { refundRequestedAt: new Date(), refundConfirmedAt: new Date() },
         });
 
         await this.audit.record(

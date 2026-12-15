@@ -135,8 +135,8 @@ export class BillingService {
     if (!subscription || !CANCELABLE_STATUSES.includes(subscription.status)) return null;
     const refund = await this.refunds.stateFor(userId, subscription.id);
     if (!refund) return null;
-    const { daysLeft, automatic, requested } = refund;
-    return { daysLeft, automatic, requested };
+    const { daysLeft, automatic, requested, confirmed } = refund;
+    return { daysLeft, automatic, requested, confirmed };
   }
 
   /**
@@ -429,8 +429,9 @@ export class BillingService {
       // Sem resposta, o estorno pode ter sido criado: repetir não ajuda.
       if (error instanceof PaymentProviderError && error.kind === 'unavailable') {
         throw new ServiceUnavailableException(
-          `${canceled}, mas não conseguimos confirmar o pedido de reembolso. ` +
-            `Escreva para ${CONTACT_EMAIL} que vamos conferir.`,
+          `${canceled}, mas ainda não conseguimos confirmar o pedido de reembolso. ` +
+            'Vamos conferir automaticamente, não precisa pedir de novo. ' +
+            `Dúvidas: ${CONTACT_EMAIL}.`,
         );
       }
       // Falha nossa (banco, por exemplo), antes de o PSP ser chamado.

@@ -22,6 +22,7 @@ import {
   paymentFailureText,
   refundDaysLeftText,
   refundNoticeText,
+  refundStatusText,
   statusMeta,
 } from '@/lib/billing';
 
@@ -96,13 +97,18 @@ export default function AssinaturaPage() {
       const updated = await cancelSubscription({ refund });
       setState(updated);
       void refreshSubscriptionAccess();
-      // O estado devolvido manda: o estorno pode ter sido pedido em outro lugar.
+      // O estado devolvido manda quando há pedido aberto (feito aqui ou em outro
+      // lugar). Sem ele, quem pediu o dinheiro já teve o estorno concluído: a
+      // assinatura volta cancelada, sem `refundWindow`.
+      const pending = updated.refundWindow?.requested ? updated.refundWindow : null;
       toast.success(
-        !updated.refundWindow?.requested
-          ? 'Cancelamento agendado para o fim do período.'
+        pending && !pending.confirmed
+          ? 'Renovação cancelada. Seu pedido de reembolso está em conferência.'
           : refund
             ? 'Reembolso solicitado. O valor volta no mesmo cartão.'
-            : 'Renovação cancelada. Com o reembolso em andamento, o acesso termina quando ele for concluído.',
+            : pending
+              ? 'Renovação cancelada. Com o reembolso em andamento, o acesso termina quando ele for concluído.'
+              : 'Cancelamento agendado para o fim do período.',
       );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível cancelar.');
@@ -126,7 +132,7 @@ export default function AssinaturaPage() {
       // Com um estorno pendente, o acesso não vai até o fim do período. Dentro
       // do prazo, mas sem direito pela tela, o reembolso é um pedido à parte.
       description: refund?.requested
-        ? 'O reembolso já foi pedido, e o acesso termina quando o estorno for concluído. Deseja cancelar a renovação mesmo assim?'
+        ? 'Há um pedido de reembolso em aberto, e o acesso termina quando o estorno for concluído. Deseja cancelar a renovação mesmo assim?'
         : refund
           ? `${keepAccess} ${refundNoticeText(refund.daysLeft)} Deseja cancelar mesmo assim?`
           : `${keepAccess} Deseja realmente cancelar?`,
@@ -382,8 +388,7 @@ function ManagementCard({
           ))}
         {refund?.requested ? (
           <div className="rounded-md border border-input bg-muted/50 px-3 py-2 text-sm text-foreground">
-            Reembolso solicitado. O valor volta no mesmo cartão, no prazo da operadora, e o acesso
-            termina quando o estorno for concluído.
+            {refundStatusText(refund)}
           </div>
         ) : (
           state.cancelAtPeriodEnd && (

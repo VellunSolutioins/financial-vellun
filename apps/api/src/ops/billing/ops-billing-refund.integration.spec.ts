@@ -4,9 +4,13 @@ import { ConflictException } from '@nestjs/common';
 
 import { integration, validationDatabaseUrl } from '../../../test/financial-test-env';
 import { PaymentProviderError } from '../../billing/providers/payment-provider.errors';
+import { RefundFollowUpService } from '../../billing/refund-follow-up.service';
+import { ChargeSyncService } from '../../billing/services/charge-sync.service';
 import { CustomerRefundService } from '../../billing/services/customer-refund.service';
 import { PaymentService } from '../../billing/services/payment.service';
 import { SubscriptionAuditService } from '../../billing/services/subscription-audit.service';
+import { SubscriptionStateService } from '../../billing/services/subscription-state.service';
+import { SubscriptionService } from '../../billing/services/subscription.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OpsAuditService } from '../audit/ops-audit.service';
 import { OPS_AUDIT_ACTIONS } from '../ops.constants';
@@ -262,6 +266,56 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
     expect(refundPayment).toHaveBeenCalledTimes(1);
     expect(await customerService().stateFor(owner, second.subscriptionId!)).toMatchObject({
       automatic: false,
+    });
+  });
+
+  it('estorno concluído sem aviso do PSP: o acompanhamento cancela a assinatura', async () => {
+    const owner = await newCustomer();
+    const payment = await paidPayment(owner);
+    refundPayment.mockResolvedValue({ id: 'ref', status: 'REFUND_REQUESTED' });
+    await customerService().request(owner, payment.id);
+    // O PSP concluiu, e o webhook nunca chegou.
+    const cancelSubscription = jest.fn().mockResolvedValue(undefined);
+    const psp = {
+      ...provider,
+      cancelSubscription,
+      getPayment: jest.fn(async (id: string) =>
+        id === payment.providerPaymentId
+          ? {
+              id,
+              status: 'refunded' as const,
+              amount: '49.90',
+              currency: 'BRL',
+              dueAt: payment.dueAt,
+              paidAt: payment.paidAt,
+              providerSubscriptionId: null,
+              providerCustomerId: null,
+              providerCheckoutId: null,
+            }
+          : Promise.reject(new Error('fora deste teste')),
+      ),
+    };
+    const audit = new SubscriptionAuditService(prisma);
+    const state = new SubscriptionStateService();
+    const charges = new ChargeSyncService(
+      psp as any,
+      prisma,
+      new SubscriptionService(prisma, state, audit),
+      state,
+      new PaymentService(prisma),
+    );
+    const followUp = new RefundFollowUpService(prisma, charges, audit, psp as any);
+
+    await followUp.run(new Date(Date.now() + 6 * 60_000));
+
+    const after = await prisma.payment.findUniqueOrThrow({
+      where: { id: payment.id },
+      include: { subscription: true },
+    });
+    expect(after.status).toBe('refunded');
+    expect(after.subscription!.status).toBe('canceled');
+    expect(cancelSubscription).toHaveBeenCalledWith({
+      providerSubscriptionId: after.subscription!.providerSubscriptionId,
     });
   });
 });

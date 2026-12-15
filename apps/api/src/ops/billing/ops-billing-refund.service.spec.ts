@@ -145,7 +145,7 @@ describe('OpsBillingRefundService.refund', () => {
     await service.refund('pay-1', 'motivo', admin);
     expect(tx.payment.update).toHaveBeenCalledWith({
       where: { id: 'pay-1' },
-      data: { refundRequestedAt: expect.any(Date) },
+      data: { refundRequestedAt: expect.any(Date), refundConfirmedAt: expect.any(Date) },
     });
   });
 

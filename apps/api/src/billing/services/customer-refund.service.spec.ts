@@ -1,6 +1,7 @@
 import { ConflictException, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { PaymentProviderError } from '../providers/payment-provider.errors';
 import { CustomerRefundService } from './customer-refund.service';
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
@@ -16,6 +17,7 @@ function payment(overrides: Record<string, unknown> = {}) {
     status: 'paid',
     paidAt: new Date(),
     refundRequestedAt: null,
+    refundConfirmedAt: null,
     user: { email: 'maria@example.com', name: 'Maria Silva' },
     ...overrides,
   };
@@ -80,6 +82,7 @@ describe('CustomerRefundService.stateFor', () => {
       daysLeft: left,
       automatic: true,
       requested: false,
+      confirmed: false,
     });
   });
 
@@ -108,6 +111,7 @@ describe('CustomerRefundService.stateFor', () => {
     expect(await service.stateFor('u1', 's1')).toMatchObject({
       automatic: false,
       requested: false,
+      confirmed: false,
     });
     expect(prisma.payment.count).toHaveBeenCalledWith({
       where: {
@@ -141,7 +145,15 @@ describe('CustomerRefundService.stateFor', () => {
       daysLeft: 0,
       automatic: false,
       requested: true,
+      confirmed: false,
     });
+  });
+
+  it('pedido já aceito pelo PSP aparece como confirmado', async () => {
+    const { service } = build(
+      payment({ refundRequestedAt: daysAgo(1), refundConfirmedAt: daysAgo(1) }),
+    );
+    expect(await service.stateFor('u1', 's1')).toMatchObject({ requested: true, confirmed: true });
   });
 
   it('estorno de cobrança antiga, com outra mais nova, não avisa que o acesso vai acabar', async () => {
@@ -160,7 +172,7 @@ describe('CustomerRefundService.request', () => {
     expect(provider.refundPayment).toHaveBeenCalledWith({ providerPaymentId: 'pay_abc' });
     expect(tx.payment.update).toHaveBeenCalledWith({
       where: { id: 'pay-1' },
-      data: { refundRequestedAt: expect.any(Date) },
+      data: { refundRequestedAt: expect.any(Date), refundConfirmedAt: null },
     });
     expect(tx.payment.update.mock.invocationCallOrder[0]).toBeLessThan(
       provider.refundPayment.mock.invocationCallOrder[0],
@@ -205,14 +217,23 @@ describe('CustomerRefundService.request', () => {
   it('falha ao soltar a reserva não esconde o erro do PSP', async () => {
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const { service, provider, prisma } = build();
-    provider.refundPayment.mockRejectedValue(new Error('recusado'));
+    provider.refundPayment.mockRejectedValue(new PaymentProviderError('validation', 'recusado'));
     prisma.payment.update.mockRejectedValue(new Error('banco'));
     await expect(service.request('u1', 'pay-1')).rejects.toThrow('recusado');
   });
 
+  it('PSP aceitou: grava a confirmação', async () => {
+    const { service, prisma } = build();
+    await service.request('u1', 'pay-1');
+    expect(prisma.payment.update).toHaveBeenCalledWith({
+      where: { id: 'pay-1' },
+      data: { refundConfirmedAt: expect.any(Date) },
+    });
+  });
+
   it('PSP recusa: a reserva sai, a falha é registrada e o erro sobe', async () => {
     const { service, provider, prisma, audit, mail } = build();
-    provider.refundPayment.mockRejectedValue(new Error('recusado'));
+    provider.refundPayment.mockRejectedValue(new PaymentProviderError('validation', 'recusado'));
 
     await expect(service.request('u1', 'pay-1')).rejects.toThrow('recusado');
 
@@ -222,6 +243,21 @@ describe('CustomerRefundService.request', () => {
     });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'refund_failed' }));
     expect(mail.sendRefundRequested).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['sem resposta', new PaymentProviderError('unavailable', 'timeout')],
+    ['com erro inesperado', new Error('rede')],
+  ])('PSP %s: a reserva fica, porque o estorno pode ter sido criado', async (_nome, erro) => {
+    const { service, provider, prisma, audit } = build();
+    provider.refundPayment.mockRejectedValue(erro);
+
+    await expect(service.request('u1', 'pay-1')).rejects.toThrow();
+
+    expect(prisma.payment.update).not.toHaveBeenCalled();
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'refund_unconfirmed' }),
+    );
   });
 
   it.each(['mail', 'audit'] as const)(
@@ -234,7 +270,9 @@ describe('CustomerRefundService.request', () => {
         new Error('fora'),
       );
       await expect(ctx.service.request('u1', 'pay-1')).resolves.toBeUndefined();
-      expect(ctx.prisma.payment.update).not.toHaveBeenCalled();
+      expect(ctx.prisma.payment.update).not.toHaveBeenCalledWith(
+        expect.objectContaining({ data: { refundRequestedAt: null } }),
+      );
     },
   );
 });

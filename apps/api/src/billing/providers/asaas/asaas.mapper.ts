@@ -116,5 +116,8 @@ export function mapPayment(payment: AsaasPayment): ProviderPayment {
     providerSubscriptionId: payment.subscription ?? null,
     providerCustomerId: payment.customer ?? null,
     providerCheckoutId: payment.checkoutSession ?? null,
+    ...(payment.status === 'REFUND_REQUESTED' || payment.status === 'REFUND_IN_PROGRESS'
+      ? { refundPending: true }
+      : {}),
   };
 }

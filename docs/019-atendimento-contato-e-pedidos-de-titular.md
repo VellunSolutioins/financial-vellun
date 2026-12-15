@@ -109,9 +109,11 @@ o cancelamento da assinatura mudam quando o Asaas conclui (o webhook
 tela mostrar "O estorno já foi pedido", não repita: aguarde. Se o Asaas não
 responder, confira no painel do Asaas se o estorno foi criado antes de tentar de
 novo. Estorno parcial não existe na tela; se for preciso, é no painel do Asaas.
-Se a tela disser "já foi pedido" (ou o cliente vir "Reembolso solicitado") e o
-painel do Asaas não mostrar estorno nenhum, faça o estorno pelo painel do Asaas:
-o webhook atualiza o resto.
+Pedido do cliente que o Asaas não respondeu fica "em conferência": a cada 10
+minutos o sistema pergunta ao Asaas e confirma, aplica o estorno concluído ou,
+passados 30 minutos sem estorno lá, libera para pedir de novo. Pedido aceito que
+continua sem concluir depois de 10 dias gera um erro no log (`Estorno do
+pagamento ... pedido há mais de 10 dias`): confira no painel do Asaas.
 
 Fora dos 7 dias:
 

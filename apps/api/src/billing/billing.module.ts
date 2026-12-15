@@ -8,6 +8,7 @@ import { BillingPublicController } from './billing-public.controller';
 import { BillingService } from './billing.service';
 import { BillingWebhookController } from './billing-webhook.controller';
 import { ReconciliationService } from './reconciliation.service';
+import { RefundFollowUpService } from './refund-follow-up.service';
 import { ActiveSubscriptionGuard } from './guards/active-subscription.guard';
 import { AsaasPaymentProvider } from './providers/asaas/asaas-payment.provider';
 import { PAYMENT_PROVIDER, PaymentProvider } from './providers/payment-provider.interface';
@@ -42,6 +43,7 @@ import { WebhookProcessor } from './webhook/webhook.processor';
     WebhookProcessor,
     WebhookRetryService,
     ReconciliationService,
+    RefundFollowUpService,
     ActiveSubscriptionGuard,
     AsaasPaymentProvider,
     {
