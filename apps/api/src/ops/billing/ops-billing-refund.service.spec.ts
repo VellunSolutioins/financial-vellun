@@ -184,13 +184,33 @@ describe('OpsBillingRefundService.refund', () => {
       expect(mail.sendRefundRequested).not.toHaveBeenCalled();
     });
 
-    it('sem resposta (unavailable): 503 mandando conferir no Asaas antes de repetir', async () => {
-      const { service, provider } = build();
-      provider.refundPayment.mockRejectedValue(new PaymentProviderError('unavailable', 'timeout'));
+    it.each([
+      ['timeout', new PaymentProviderError('unavailable', 'timeout')],
+      ['resposta ilegível', new TypeError('boom')],
+    ])('sem resposta (%s): guarda o pedido em conferência e manda não repetir', async (_n, e) => {
+      const { service, provider, tx, audit, mail } = build();
+      provider.refundPayment.mockRejectedValue(e);
 
-      const erro = await service.refund('pay-1', 'motivo', admin).catch((e) => e);
+      const erro = await service.refund('pay-1', 'motivo', admin).catch((x) => x);
+
       expect(erro).toBeInstanceOf(ServiceUnavailableException);
-      expect(erro.message).toContain('painel do Asaas');
+      expect(erro.message).toContain('Não repita');
+      expect(tx.payment.update).toHaveBeenCalledWith({
+        where: { id: 'pay-1' },
+        data: { refundRequestedAt: expect.any(Date), refundConfirmedAt: null },
+      });
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({ result: OpsAuditResult.failure }),
+        tx,
+      );
+      expect(mail.sendRefundRequested).not.toHaveBeenCalled();
+    });
+
+    it('recusa definitiva não marca o pagamento', async () => {
+      const { service, provider, tx } = build();
+      provider.refundPayment.mockRejectedValue(new PaymentProviderError('validation', 'recusou'));
+      await service.refund('pay-1', 'motivo', admin).catch(() => undefined);
+      expect(tx.payment.update).not.toHaveBeenCalled();
     });
 
     it('não repassa a mensagem técnica do Asaas ao operador', async () => {

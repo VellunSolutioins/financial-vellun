@@ -106,13 +106,14 @@ A tela pede uma justificativa, que fica na auditoria, e avisa o cliente por e-ma
 O estorno é **total** e só **pede** o reembolso ao Asaas: o status do pagamento e
 o cancelamento da assinatura mudam quando o Asaas conclui (o webhook
 `PAYMENT_REFUNDED`), em alguns dias. Até lá o cliente continua com acesso. Se a
-tela mostrar "O estorno já foi pedido", não repita: aguarde. Se o Asaas não
-responder, confira no painel do Asaas se o estorno foi criado antes de tentar de
-novo. Estorno parcial não existe na tela; se for preciso, é no painel do Asaas.
-Pedido do cliente que o Asaas não respondeu fica "em conferência": a cada 10
-minutos o sistema pergunta ao Asaas e confirma, aplica o estorno concluído ou,
-passados 30 minutos sem estorno lá, pede o estorno de novo (mesmo que os 7 dias
-já tenham passado: o cliente pediu dentro do prazo).
+tela mostrar "O estorno já foi pedido", não repita: aguarde. Estorno parcial não
+existe na tela; se for preciso, é no painel do Asaas.
+
+Pedido que o Asaas não respondeu, do cliente ou do `/ops`, fica "em
+conferência": a cada 10 minutos o sistema pergunta ao Asaas e confirma, aplica o
+estorno concluído ou, passados 30 minutos sem estorno lá, pede o estorno de novo
+(mesmo que os 7 dias já tenham passado). O cliente recebe o e-mail quando o
+pedido é confirmado. Não há como cancelar pela tela um pedido em conferência.
 
 Erros no log que pedem ação no painel do Asaas:
 

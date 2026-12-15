@@ -36,6 +36,7 @@ function build(row: ReturnType<typeof payment>, remote: Record<string, unknown>)
     settle: jest.fn().mockResolvedValue(undefined),
   };
   const mail = { sendRefundRequested: jest.fn().mockResolvedValue(undefined) };
+  const payments = { hasNewerDecisiveCharge: jest.fn().mockResolvedValue(false) };
   const audit = { record: jest.fn().mockResolvedValue({}) };
   const provider = {
     name: 'asaas',
@@ -47,9 +48,10 @@ function build(row: ReturnType<typeof payment>, remote: Record<string, unknown>)
     charges as any,
     audit as any,
     mail as any,
+    payments as any,
     provider as any,
   );
-  return { service, prisma, charges, audit, mail, provider };
+  return { service, prisma, charges, audit, mail, payments, provider };
 }
 
 beforeEach(() => {
@@ -88,13 +90,32 @@ describe('RefundFollowUpService', () => {
     },
   );
 
-  it('estorno em andamento no PSP: confirma o pedido que estava sem resposta', async () => {
-    const { service, prisma } = build(payment(), { status: 'paid', refundPending: true });
+  it('estorno em andamento no PSP: confirma o pedido que estava sem resposta e avisa', async () => {
+    const { service, prisma, mail } = build(payment(), { status: 'paid', refundPending: true });
     expect(await service.run(NOW)).toMatchObject({ confirmed: 1 });
-    expect(prisma.payment.update).toHaveBeenCalledWith({
-      where: { id: 'pay-1' },
+    expect(prisma.payment.updateMany).toHaveBeenCalledWith({
+      where: { id: 'pay-1', refundConfirmedAt: null },
       data: { refundConfirmedAt: NOW },
     });
+    expect(mail.sendRefundRequested).toHaveBeenCalledWith(
+      expect.objectContaining({ to: 'maria@example.com', cancelsSubscription: true }),
+    );
+  });
+
+  it('já confirmado por outra instância: não avisa de novo', async () => {
+    const { service, prisma, mail } = build(payment(), { status: 'paid', refundPending: true });
+    prisma.payment.updateMany.mockResolvedValue({ count: 0 });
+    expect(await service.run(NOW)).toMatchObject({ waiting: 1 });
+    expect(mail.sendRefundRequested).not.toHaveBeenCalled();
+  });
+
+  it('cobrança antiga (há outra mais nova): o aviso não diz que o acesso termina', async () => {
+    const { service, payments, mail } = build(payment(), { status: 'paid', refundPending: true });
+    payments.hasNewerDecisiveCharge.mockResolvedValue(true);
+    await service.run(NOW);
+    expect(mail.sendRefundRequested).toHaveBeenCalledWith(
+      expect.objectContaining({ cancelsSubscription: false }),
+    );
   });
 
   it('PSP não cancela a assinatura depois do estorno: o log diz qual cancelar à mão', async () => {

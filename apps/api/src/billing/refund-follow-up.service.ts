@@ -12,7 +12,7 @@ import {
   ProviderPayment,
 } from './providers/payment-provider.interface';
 import { ChargeSyncService } from './services/charge-sync.service';
-import { toPaymentStatus } from './services/payment.service';
+import { PaymentService, toPaymentStatus } from './services/payment.service';
 import { SubscriptionAuditService } from './services/subscription-audit.service';
 
 /** Pedido mais novo que isto ainda pode estar no meio da chamada ao PSP. */
@@ -33,9 +33,9 @@ type PendingRefund = Payment & { user: { email: string; name: string } | null };
  *
  * - aviso de estorno concluído que se perdeu (a reconciliação não olha
  *   assinatura já cancelada, e o cliente ficaria com acesso e dinheiro);
- * - pedido do cliente sem resposta (timeout) ou interrompido por um reinício: se
- *   o PSP não tem o estorno, ele é pedido de novo. O cliente exerceu o direito
- *   dentro do prazo e leu que não precisava repetir, então o prazo não é
+ * - pedido sem resposta (timeout) ou interrompido por um reinício: se o PSP tem
+ *   o estorno, o pedido é confirmado; se não tem, é feito de novo. Quem pediu
+ *   leu que não precisava repetir, então o prazo de arrependimento não é
  *   conferido outra vez;
  * - estorno aceito e depois desfeito pelo PSP: a marca sai e um operador é
  *   avisado pelo log.
@@ -50,6 +50,7 @@ export class RefundFollowUpService {
     private readonly charges: ChargeSyncService,
     private readonly audit: SubscriptionAuditService,
     private readonly mail: MailService,
+    private readonly payments: PaymentService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
   ) {}
 
@@ -129,10 +130,13 @@ export class RefundFollowUpService {
       );
     }
     if (remote.refundPending && !payment.refundConfirmedAt) {
-      await this.prisma.payment.update({
-        where: { id: payment.id },
+      // Condicional: outra instância pode ter confirmado, e o aviso sai uma vez.
+      const { count } = await this.prisma.payment.updateMany({
+        where: { id: payment.id, refundConfirmedAt: null },
         data: { refundConfirmedAt: now },
       });
+      if (count === 0) return 'waiting';
+      await this.notify(payment);
       return 'confirmed';
     }
     return 'waiting';
@@ -176,7 +180,7 @@ export class RefundFollowUpService {
     }
   }
 
-  /** O pedido não chegou ao PSP: pedir de novo, em nome do cliente. */
+  /** O pedido não chegou ao PSP: fazê-lo de novo. */
   private async retry(payment: PendingRefund, now: Date): Promise<FollowUpOutcome> {
     // Toma o pedido para si antes de chamar o PSP: outra instância não repete, e
     // uma falha sem resposta só é tentada de novo depois de outro intervalo.
@@ -199,7 +203,7 @@ export class RefundFollowUpService {
         return this.release(
           { ...payment, refundRequestedAt: now },
           'refund_failed',
-          'o PSP recusou o pedido feito pelo cliente dentro do prazo; estornar à mão',
+          'o PSP recusou o pedido que estava sem resposta; se o reembolso é devido, fazer à mão',
         );
       }
       this.logger.error(
@@ -255,12 +259,20 @@ export class RefundFollowUpService {
   private async notify(payment: PendingRefund): Promise<void> {
     if (!payment.user) return;
     try {
+      // Estorno de cobrança antiga (pelo `/ops`) não encerra o acesso.
+      const superseded =
+        !payment.subscriptionId ||
+        (await this.payments.hasNewerDecisiveCharge(
+          payment.subscriptionId,
+          payment.providerPaymentId as string,
+          payment.dueAt,
+        ));
       await this.mail.sendRefundRequested({
         to: payment.user.email,
         name: payment.user.name,
         amount: payment.amount.toFixed(2),
         paidAt: payment.paidAt,
-        cancelsSubscription: true,
+        cancelsSubscription: !superseded,
       });
     } catch (error) {
       this.logger.warn(

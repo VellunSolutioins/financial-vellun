@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 
 import { integration, validationDatabaseUrl } from '../../../test/financial-test-env';
 import { PaymentProviderError } from '../../billing/providers/payment-provider.errors';
@@ -189,9 +189,9 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
     expect(refundPayment).toHaveBeenCalledTimes(1);
   });
 
-  it('falha do Asaas fica na auditoria como falha e não trava uma nova tentativa', async () => {
+  it('recusa do Asaas fica na auditoria como falha e não trava uma nova tentativa', async () => {
     const payment = await paidPayment();
-    refundPayment.mockRejectedValueOnce(new PaymentProviderError('unavailable', 'sem resposta'));
+    refundPayment.mockRejectedValueOnce(new PaymentProviderError('validation', 'recusou'));
     await expect(
       service().refund(payment.id, 'cliente desistiu', operator() as any),
     ).rejects.toThrow();
@@ -203,6 +203,24 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
     refundPayment.mockResolvedValueOnce({ id: 'ref', status: 'REFUND_REQUESTED' });
     await service().refund(payment.id, 'tentando de novo', operator() as any);
     expect(await auditRows(payment.id, 'success')).toBe(1);
+  });
+
+  it('sem resposta do Asaas: o pedido fica em conferência e não pode ser repetido', async () => {
+    const payment = await paidPayment();
+    refundPayment.mockRejectedValueOnce(new PaymentProviderError('unavailable', 'sem resposta'));
+    await expect(
+      service().refund(payment.id, 'cliente desistiu', operator() as any),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    const after = await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(after.refundRequestedAt).not.toBeNull();
+    expect(after.refundConfirmedAt).toBeNull();
+    expect(await auditRows(payment.id, 'failure')).toBe(1);
+
+    await expect(service().refund(payment.id, 'de novo', operator() as any)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(refundPayment).toHaveBeenCalledTimes(1);
   });
 
   // O limite é "uma vez por conta": cada caso do cliente usa uma conta nova.
@@ -304,7 +322,14 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
       state,
       new PaymentService(prisma),
     );
-    const followUp = new RefundFollowUpService(prisma, charges, audit, {} as any, psp as any);
+    const followUp = new RefundFollowUpService(
+      prisma,
+      charges,
+      audit,
+      {} as any,
+      new PaymentService(prisma),
+      psp as any,
+    );
 
     await followUp.run(new Date(Date.now() + 6 * 60_000));
 
