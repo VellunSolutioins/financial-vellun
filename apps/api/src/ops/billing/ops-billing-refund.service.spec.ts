@@ -24,6 +24,7 @@ function payment(overrides: Record<string, unknown> = {}) {
     status: 'paid',
     paidAt: NOW,
     dueAt: NOW,
+    refundRequestedAt: null,
     user: { email: 'maria@example.com', name: 'Maria Silva' },
     subscription: { status: 'active' },
     ...overrides,
@@ -33,7 +34,10 @@ function payment(overrides: Record<string, unknown> = {}) {
 function build(row: ReturnType<typeof payment> | null = payment()) {
   const tx = {
     $queryRaw: jest.fn().mockResolvedValue([]),
-    payment: { findUnique: jest.fn().mockResolvedValue(row) },
+    payment: {
+      findUnique: jest.fn().mockResolvedValue(row),
+      update: jest.fn().mockResolvedValue({}),
+    },
   };
   const prisma = { $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)) };
   const audit = {
@@ -42,7 +46,6 @@ function build(row: ReturnType<typeof payment> | null = payment()) {
     recordBestEffort: jest.fn().mockResolvedValue(undefined),
   };
   const payments = {
-    refundRequestedIds: jest.fn().mockResolvedValue(new Set<string>()),
     refundBlockedReason: jest.fn().mockReturnValue(null),
     cancelsSubscription: jest.fn().mockResolvedValue(true),
   };
@@ -130,11 +133,20 @@ describe('OpsBillingRefundService.refund', () => {
     expect(provider.refundPayment).not.toHaveBeenCalled();
   });
 
-  it('pedido já feito antes (auditoria) é consultado para decidir', async () => {
-    const { service, payments } = build();
-    payments.refundRequestedIds.mockResolvedValue(new Set(['pay-1']));
+  it('decide com o pagamento lido sob o lock, onde está o pedido anterior', async () => {
+    const pedido = payment({ refundRequestedAt: NOW });
+    const { service, payments } = build(pedido);
     await service.refund('pay-1', 'motivo', admin);
-    expect(payments.refundBlockedReason).toHaveBeenCalledWith(expect.anything(), true);
+    expect(payments.refundBlockedReason).toHaveBeenCalledWith(pedido);
+  });
+
+  it('grava quando foi pedido, para ninguém pedir de novo', async () => {
+    const { service, tx } = build();
+    await service.refund('pay-1', 'motivo', admin);
+    expect(tx.payment.update).toHaveBeenCalledWith({
+      where: { id: 'pay-1' },
+      data: { refundRequestedAt: expect.any(Date) },
+    });
   });
 
   it('fora do prazo de 7 dias é permitido: só informa na auditoria', async () => {

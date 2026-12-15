@@ -18,6 +18,7 @@ function row(overrides: Record<string, unknown> = {}) {
     status: 'paid',
     dueAt: NOW,
     paidAt: NOW,
+    refundRequestedAt: null,
     createdAt: NOW,
     user: { email: 'maria.silva@example.com', name: 'Maria Souza Lima' },
     subscription: { status: 'active', plan: { name: 'Zeloo Mensal' } },
@@ -25,14 +26,11 @@ function row(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function build(rows: ReturnType<typeof row>[] = [row()], auditedIds: string[] = []) {
+function build(rows: ReturnType<typeof row>[] = [row()]) {
   const prisma = {
     payment: {
       findMany: jest.fn().mockResolvedValue(rows),
       count: jest.fn().mockResolvedValue(rows.length),
-    },
-    opsAuditLog: {
-      findMany: jest.fn().mockResolvedValue(auditedIds.map((targetId) => ({ targetId }))),
     },
   };
   const audit = { recordBestEffort: jest.fn().mockResolvedValue(undefined) };
@@ -140,8 +138,8 @@ describe('OpsBillingPaymentsService.search', () => {
       });
     });
 
-    it('com pedido já feito (auditoria), não: o status local continua "paid"', async () => {
-      const { service } = build([row()], ['pay-1']);
+    it('com pedido já feito (aqui ou pelo cliente), não: o status local continua "paid"', async () => {
+      const { service } = build([row({ refundRequestedAt: new Date() })]);
       const [item] = (await service.search({ paymentId: 'x' }, admin)).items;
       expect(item).toMatchObject({ refundRequested: true, refundable: false });
     });

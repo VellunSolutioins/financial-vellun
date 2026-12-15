@@ -45,9 +45,10 @@ Cada um precisa de um responsável humano ou de código antes de crescer a base 
 1. **Exclusão de conta.** Em Minha Conta, "Privacidade e dados" (com exportação dos dados), e por script para quem não
    consegue entrar ([011](011-retencao-e-backups.md#exclusão-de-conta-lgpd), [019](019-atendimento-contato-e-pedidos-de-titular.md)).
    Falta, no sandbox do Asaas, conferir que `DELETE /customers/{id}` funciona **e** se um estorno ainda é aceito depois dele.
-2. **Reembolso de 7 dias.** Pelo `/ops`, em Reembolsos (só `ops_admin`): estorno total, com justificativa, auditoria e e-mail ao cliente.
-   Falta o **teste ponta a ponta no sandbox** e conferir que o webhook de produção do Asaas inclui `PAYMENT_REFUNDED` e `PAYMENT_REFUND_IN_PROGRESS`.
-   Cancelar pela tela **não** devolve o valor: dentro do prazo, o diálogo de cancelamento e o aviso de "Cancelamento programado" dizem ao cliente que o reembolso se pede por e-mail (`refundWindow` em `GET /billing/subscription`).
+2. **Reembolso de 7 dias.** O cliente pede na própria tela ao cancelar (uma vez por conta) ou por e-mail; pelo `/ops`, em Reembolsos (só `ops_admin`): estorno total, com justificativa, auditoria e e-mail ao cliente.
+   Teste ponta a ponta do estorno pelo `/ops` feito em 15/12/2026 (assinatura, cancelamento, estorno no cartão).
+   Falta conferir que o webhook de produção do Asaas inclui `PAYMENT_REFUNDED` e `PAYMENT_REFUND_IN_PROGRESS`, e repetir o teste pela tela do cliente depois do deploy.
+   Aplicar a migration `payment_refund_requested_at` em produção.
 3. **Aviso de 30 dias antes de mudar o preço.** Só vale se algum dia se reajustar quem já assina, e hoje o sistema não faz isso:
    mudar o preço de um plano vale só para contratações novas (a assinatura mantém o valor contratado). Os Termos dizem exatamente isso,
    e a tela de planos do `/ops` avisa. A ferramenta de reajuste (aviso aos assinantes, vigência, atualização no Asaas) só se constrói

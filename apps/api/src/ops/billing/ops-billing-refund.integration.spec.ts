@@ -4,7 +4,9 @@ import { ConflictException } from '@nestjs/common';
 
 import { integration, validationDatabaseUrl } from '../../../test/financial-test-env';
 import { PaymentProviderError } from '../../billing/providers/payment-provider.errors';
+import { CustomerRefundService } from '../../billing/services/customer-refund.service';
 import { PaymentService } from '../../billing/services/payment.service';
+import { SubscriptionAuditService } from '../../billing/services/subscription-audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OpsAuditService } from '../audit/ops-audit.service';
 import { OPS_AUDIT_ACTIONS } from '../ops.constants';
@@ -22,6 +24,7 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
   let userId: string;
   let planId: string;
   let operatorId: string;
+  const customers: string[] = [];
 
   const refundPayment = jest.fn();
   const provider = { name: 'asaas', refundPayment };
@@ -86,6 +89,9 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
       await prisma.subscription.deleteMany({ where: { userId } });
     }
     if (userId) await prisma.user.deleteMany({ where: { id: userId } });
+    await prisma.payment.deleteMany({ where: { userId: { in: customers } } });
+    await prisma.subscription.deleteMany({ where: { userId: { in: customers } } });
+    await prisma.user.deleteMany({ where: { id: { in: customers } } });
     if (planId) await prisma.plan.deleteMany({ where: { id: planId } });
     await prisma.$disconnect();
   });
@@ -106,10 +112,10 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
     return new OpsBillingRefundService(prisma, audit, payments, mail as any, provider as any);
   }
 
-  async function paidPayment() {
+  async function paidPayment(ownerId = userId) {
     const subscription = await prisma.subscription.create({
       data: {
-        userId,
+        userId: ownerId,
         planId,
         status: 'active',
         provider: 'asaas',
@@ -118,7 +124,7 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
     });
     return prisma.payment.create({
       data: {
-        userId,
+        userId: ownerId,
         subscriptionId: subscription.id,
         provider: 'asaas',
         providerPaymentId: `pay_${randomUUID()}`,
@@ -193,5 +199,68 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
     refundPayment.mockResolvedValueOnce({ id: 'ref', status: 'REFUND_REQUESTED' });
     await service().refund(payment.id, 'tentando de novo', operator() as any);
     expect(await auditRows(payment.id, 'success')).toBe(1);
+  });
+
+  // O limite é "uma vez por conta": cada caso do cliente usa uma conta nova.
+  async function newCustomer() {
+    const user = await prisma.user.create({
+      data: {
+        name: 'Cliente que pede pela tela',
+        email: `${randomUUID()}@example.test`,
+        passwordHash: 'not-a-login',
+        profileType: 'individual',
+      },
+    });
+    customers.push(user.id);
+    return user.id;
+  }
+
+  const customerService = () =>
+    new CustomerRefundService(
+      prisma,
+      new SubscriptionAuditService(prisma),
+      mail as any,
+      provider as any,
+    );
+
+  const slowPsp = () =>
+    refundPayment.mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve({ id: 'ref', status: 'REFUND_REQUESTED' }), 400),
+        ),
+    );
+
+  it('cliente e operador ao mesmo tempo chamam o Asaas uma vez só', async () => {
+    const owner = await newCustomer();
+    const payment = await paidPayment(owner);
+    slowPsp();
+
+    const results = await Promise.allSettled([
+      customerService().request(owner, payment.id),
+      service().refund(payment.id, 'cliente desistiu', operator() as any),
+    ]);
+
+    expect(refundPayment).toHaveBeenCalledTimes(1);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const after = await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(after.refundRequestedAt).not.toBeNull();
+    expect(after.status).toBe('paid');
+  });
+
+  it('depois do reembolso do cliente, a conta só pede o próximo por e-mail', async () => {
+    const owner = await newCustomer();
+    const first = await paidPayment(owner);
+    refundPayment.mockResolvedValue({ id: 'ref', status: 'REFUND_REQUESTED' });
+    await customerService().request(owner, first.id);
+
+    const second = await paidPayment(owner);
+    await expect(customerService().request(owner, second.id)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(refundPayment).toHaveBeenCalledTimes(1);
+    expect(await customerService().stateFor(owner, second.subscriptionId!)).toMatchObject({
+      automatic: false,
+    });
   });
 });

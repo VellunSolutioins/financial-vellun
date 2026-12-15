@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { MailModule } from '../mail/mail.module';
+
 import { BillingController } from './billing.controller';
 import { BillingPublicController } from './billing-public.controller';
 import { BillingService } from './billing.service';
@@ -10,6 +12,7 @@ import { ActiveSubscriptionGuard } from './guards/active-subscription.guard';
 import { AsaasPaymentProvider } from './providers/asaas/asaas-payment.provider';
 import { PAYMENT_PROVIDER, PaymentProvider } from './providers/payment-provider.interface';
 import { ChargeSyncService } from './services/charge-sync.service';
+import { CustomerRefundService } from './services/customer-refund.service';
 import { PaymentService } from './services/payment.service';
 import { SubscriptionAccessService } from './services/subscription-access.service';
 import { SubscriptionAuditService } from './services/subscription-audit.service';
@@ -24,6 +27,7 @@ import { WebhookProcessor } from './webhook/webhook.processor';
  * `PAYMENT_PROVIDER` (hoje só o Asaas), único autorizado a falar com o PSP.
  */
 @Module({
+  imports: [MailModule],
   controllers: [BillingController, BillingPublicController, BillingWebhookController],
   providers: [
     BillingService,
@@ -33,6 +37,7 @@ import { WebhookProcessor } from './webhook/webhook.processor';
     SubscriptionService,
     PaymentService,
     ChargeSyncService,
+    CustomerRefundService,
     WebhookEventService,
     WebhookProcessor,
     WebhookRetryService,

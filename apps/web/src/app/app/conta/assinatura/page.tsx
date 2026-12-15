@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useToast } from '@/components/ui/toast';
 import { useConfirm } from '@/components/ui/confirm';
+import { CancelSubscriptionDialog } from '@/components/billing/cancel-subscription-dialog';
 import { useAuth } from '@/contexts/auth-context';
 import {
   type Plan,
@@ -19,6 +20,7 @@ import {
   getSubscription,
   intervalLabel,
   paymentFailureText,
+  refundDaysLeftText,
   refundNoticeText,
   statusMeta,
 } from '@/lib/billing';
@@ -53,6 +55,7 @@ export default function AssinaturaPage() {
   // sem pagar (sem esperar a tentativa expirar) e para quem vai regularizar um
   // plano que não é mais oferecido.
   const [choosingAgain, setChoosingAgain] = useState(false);
+  const [choosingRefund, setChoosingRefund] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -86,32 +89,61 @@ export default function AssinaturaPage() {
     }
   };
 
+  // Cancela e, quando pedido, solicita o dinheiro de volta.
+  const sendCancel = async (refund: boolean) => {
+    setBusy(true);
+    try {
+      const updated = await cancelSubscription({ refund });
+      setState(updated);
+      void refreshSubscriptionAccess();
+      toast.success(
+        refund
+          ? 'Reembolso solicitado. Enviamos os detalhes para o seu e-mail.'
+          : 'Cancelamento agendado para o fim do período.',
+      );
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Não foi possível cancelar.');
+      // A renovação pode ter sido cancelada mesmo com o reembolso falhando.
+      await getSubscription().then(setState, () => undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCancel = async () => {
+    const refund = state?.refundWindow;
+    // Com direito ao reembolso pela tela, o diálogo tem duas saídas.
+    if (refund?.automatic) {
+      setChoosingRefund(true);
+      return;
+    }
     const keepAccess = 'Você continuará com acesso até o fim do período já pago.';
     const ok = await confirm({
       title: 'Cancelar assinatura',
-      // Dentro do prazo de arrependimento, quem cancela precisa saber que o
-      // reembolso é um pedido à parte: só cancelar não devolve o valor.
-      description: state?.refundWindow
-        ? `${keepAccess} ${refundNoticeText(state.refundWindow.daysLeft)} Deseja cancelar mesmo assim?`
-        : `${keepAccess} Deseja realmente cancelar?`,
+      // Dentro do prazo, mas sem direito pela tela: quem cancela precisa saber
+      // que o reembolso é um pedido à parte.
+      description:
+        refund && !refund.requested
+          ? `${keepAccess} ${refundNoticeText(refund.daysLeft)} Deseja cancelar mesmo assim?`
+          : `${keepAccess} Deseja realmente cancelar?`,
       confirmText: 'Cancelar assinatura',
       cancelText: 'Voltar',
       variant: 'destructive',
     });
-    if (!ok) return;
+    if (ok) await sendCancel(false);
+  };
 
-    setBusy(true);
-    try {
-      const updated = await cancelSubscription();
-      setState(updated);
-      void refreshSubscriptionAccess();
-      toast.success('Cancelamento agendado para o fim do período.');
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Não foi possível cancelar.');
-    } finally {
-      setBusy(false);
-    }
+  // Para quem já tinha só cancelado e, dentro do prazo, quer o valor de volta.
+  const handleRefund = async () => {
+    const ok = await confirm({
+      title: 'Pedir o dinheiro de volta',
+      description:
+        'Devolvemos o valor integral no mesmo cartão. O acesso termina quando o estorno for concluído. Vale uma vez por conta, e depois de pedido não dá para desfazer.',
+      confirmText: 'Pedir reembolso',
+      cancelText: 'Voltar',
+      variant: 'destructive',
+    });
+    if (ok) await sendCancel(true);
   };
 
   const status = state?.status ?? null;
@@ -156,6 +188,7 @@ export default function AssinaturaPage() {
             state!.plan!.isActive ? handleSubscribe(state!.plan!.id) : setChoosingAgain(true)
           }
           onCancel={handleCancel}
+          onRefund={handleRefund}
         />
       ) : showPending ? (
         <PendingCard
@@ -181,6 +214,16 @@ export default function AssinaturaPage() {
           <PlansList plans={plans} busy={busy} blocked={blocked} onSubscribe={handleSubscribe} />
         </>
       )}
+
+      <CancelSubscriptionDialog
+        open={choosingRefund}
+        daysLeft={state?.refundWindow?.daysLeft ?? 0}
+        onClose={() => setChoosingRefund(false)}
+        onChoose={(refund) => {
+          setChoosingRefund(false);
+          void sendCancel(refund);
+        }}
+      />
     </div>
   );
 }
@@ -289,6 +332,7 @@ function ManagementCard({
   blocked,
   onRegularize,
   onCancel,
+  onRefund,
 }: {
   state: SubscriptionState;
   busy: boolean;
@@ -296,7 +340,9 @@ function ManagementCard({
   blocked: boolean;
   onRegularize: () => void;
   onCancel: () => void;
+  onRefund: () => void;
 }) {
+  const refund = state.refundWindow;
   const meta = statusMeta(state.status);
   return (
     <Card>
@@ -330,24 +376,50 @@ function ManagementCard({
               antes do próximo vencimento.
             </div>
           ))}
-        {state.cancelAtPeriodEnd && (
+        {refund?.requested ? (
           <div className="rounded-md border border-input bg-muted/50 px-3 py-2 text-sm text-foreground">
-            <p>
-              Cancelamento programado. Seu acesso continua até {formatDate(state.currentPeriodEnd)}.
-            </p>
-            {state.refundWindow && (
-              <p className="mt-2 text-muted-foreground">
-                {refundNoticeText(state.refundWindow.daysLeft)}
-              </p>
-            )}
+            Reembolso solicitado. O valor volta no mesmo cartão, no prazo da operadora, e o acesso
+            termina quando o estorno for concluído.
           </div>
+        ) : (
+          state.cancelAtPeriodEnd && (
+            <div className="space-y-2 rounded-md border border-input bg-muted/50 px-3 py-2 text-sm text-foreground">
+              <p>
+                Cancelamento programado. Seu acesso continua até{' '}
+                {formatDate(state.currentPeriodEnd)}.
+              </p>
+              {refund?.automatic ? (
+                <>
+                  <p className="text-muted-foreground">
+                    Você ainda pode receber o valor de volta ({refundDaysLeftText(refund.daysLeft)}
+                    ).
+                  </p>
+                  <Button
+                    variant="outline"
+                    className="w-full sm:w-auto"
+                    onClick={onRefund}
+                    disabled={busy}
+                  >
+                    Pedir o dinheiro de volta
+                  </Button>
+                </>
+              ) : (
+                refund && (
+                  <p className="text-muted-foreground">{refundNoticeText(refund.daysLeft)}</p>
+                )
+              )}
+            </div>
+          )
         )}
 
         <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 text-sm">
           {state.status === 'trialing' && (
             <Field label="Teste até" value={formatDate(state.trialEndsAt)} />
           )}
-          <Field label="Próxima cobrança" value={formatDate(state.currentPeriodEnd)} />
+          {/* Cancelada a renovação (ou com o reembolso pedido), não há próxima cobrança. */}
+          {!state.cancelAtPeriodEnd && !refund?.requested && (
+            <Field label="Próxima cobrança" value={formatDate(state.currentPeriodEnd)} />
+          )}
         </dl>
 
         <div className="flex flex-col gap-2 sm:flex-row">

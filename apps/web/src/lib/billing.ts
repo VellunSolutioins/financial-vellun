@@ -62,12 +62,23 @@ export interface SubscriptionState {
    * pagamentos). Enquanto houver algum, a tela não abre checkout.
    */
   missingBillingFields: CustomerProfileField[];
-  /**
-   * Presente só enquanto a primeira cobrança paga está dentro do prazo de
-   * arrependimento. `daysLeft` 0 = hoje é o último dia.
-   */
-  refundWindow: { daysLeft: number } | null;
+  /** Presente enquanto há reembolso a que a assinatura dá direito (ou já pedido). */
+  refundWindow: RefundWindow | null;
   access: SubscriptionAccess;
+}
+
+export interface RefundWindow {
+  /** Dias que restam do prazo de arrependimento; 0 = hoje é o último. */
+  daysLeft: number;
+  /** Pode pedir pela própria tela; `false` = só por e-mail. */
+  automatic: boolean;
+  /** Já pedido, aguardando o estorno ser concluído. */
+  requested: boolean;
+}
+
+export function refundDaysLeftText(daysLeft: number): string {
+  if (daysLeft <= 0) return 'hoje é o último dia';
+  return daysLeft === 1 ? 'resta 1 dia' : `restam ${formatDays(daysLeft)}`;
 }
 
 /**
@@ -75,14 +86,8 @@ export interface SubscriptionState {
  * cancelar só interrompe as próximas cobranças e não devolve o valor.
  */
 export function refundNoticeText(daysLeft: number): string {
-  const prazo =
-    daysLeft <= 0
-      ? 'hoje é o último dia'
-      : daysLeft === 1
-        ? 'resta 1 dia'
-        : `restam ${formatDays(daysLeft)}`;
   return (
-    `Você está dentro do prazo de arrependimento de ${formatDays(BILLING_POLICY.refundWindowDays)} (${prazo}). ` +
+    `Você está dentro do prazo de arrependimento de ${formatDays(BILLING_POLICY.refundWindowDays)} (${refundDaysLeftText(daysLeft)}). ` +
     `Cancelar não devolve o valor: para receber de volta o valor integral, peça o reembolso em ${CONTACT_EMAIL}. ` +
     'Com o reembolso, o acesso termina na hora.'
   );
@@ -95,7 +100,9 @@ export const getSubscription = () => apiClient.get<SubscriptionState>('/billing/
 export const createCheckout = (planId: string) =>
   apiClient.post<{ checkoutUrl: string }>('/billing/checkout', { planId });
 
-export const cancelSubscription = () => apiClient.post<SubscriptionState>('/billing/cancel', {});
+/** `refund` pede também o valor de volta (só quando `refundWindow.automatic`). */
+export const cancelSubscription = ({ refund = false }: { refund?: boolean } = {}) =>
+  apiClient.post<SubscriptionState>('/billing/cancel', { refund });
 
 /** Formata valor monetário em R$ (pt-BR). */
 export function formatBRL(value: string | number): string {

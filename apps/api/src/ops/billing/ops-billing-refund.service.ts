@@ -53,11 +53,11 @@ const REFUND_TX_OPTIONS = { maxWait: 10_000, timeout: 30_000 } as const;
  *
  * **Pedido duplicado.** O status local não distingue "estorno pedido" de "pago"
  * (o adapter mantém `paid` em `REFUND_REQUESTED` e `REFUND_IN_PROGRESS`), então a
- * guarda é a auditoria: já existe um pedido com sucesso para este pagamento?
+ * guarda é `payments.refund_requested_at`, a mesma do pedido feito pelo cliente.
  * Checar e depois agir é corrida: dois cliques leem "não existe" e os dois
- * chamam o Asaas. Por isso a checagem, a chamada ao PSP e a auditoria rodam
+ * chamam o Asaas. Por isso a checagem, a chamada ao PSP e a gravação rodam
  * numa transação que segura o lock da linha do pagamento; o segundo pedido
- * espera, e quando entra já enxerga a auditoria do primeiro. É uma ação rara de
+ * espera, e quando entra já enxerga o que o primeiro gravou. É uma ação rara de
  * admin: segurar uma conexão por alguns segundos é um preço aceitável.
  *
  * Só estorno total. O estorno parcial gera `PAYMENT_PARTIALLY_REFUNDED`, que o
@@ -100,8 +100,7 @@ export class OpsBillingRefundService {
         });
         if (!payment) throw new NotFoundException('Pagamento não encontrado.');
 
-        const requested = await this.payments.refundRequestedIds([payment.id]);
-        const blocked = this.payments.refundBlockedReason(payment, requested.has(payment.id));
+        const blocked = this.payments.refundBlockedReason(payment);
         if (blocked) throw new ConflictException(blocked);
 
         const window = refundWindowOf(payment.paidAt);
@@ -110,6 +109,10 @@ export class OpsBillingRefundService {
         // `refundBlockedReason` já garantiu que há `providerPaymentId`.
         const providerRefund = await this.provider.refundPayment({
           providerPaymentId: payment.providerPaymentId as string,
+        });
+        await tx.payment.update({
+          where: { id: payment.id },
+          data: { refundRequestedAt: new Date() },
         });
 
         await this.audit.record(

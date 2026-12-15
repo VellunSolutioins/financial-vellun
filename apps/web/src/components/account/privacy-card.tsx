@@ -187,7 +187,7 @@ export function PrivacyCard() {
                   <strong>Sua assinatura será cancelada agora</strong>, e o que sobrar do período já
                   pago não é devolvido. Quer desistir da compra nos primeiros{' '}
                   {formatDays(BILLING_POLICY.refundWindowDays)} e receber o valor de volta? Peça{' '}
-                  <strong>antes</strong> de excluir, em {CONTACT_EMAIL}.
+                  <strong>antes</strong> de excluir, na tela de Assinatura ou em {CONTACT_EMAIL}.
                 </p>
               )}
             </>
