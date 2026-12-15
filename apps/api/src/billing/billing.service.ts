@@ -1,7 +1,7 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
-  HttpException,
   Inject,
   Injectable,
   Logger,
@@ -15,6 +15,7 @@ import { webUrl } from '../common/web-url.util';
 import { CONTACT_EMAIL } from '../mail/mail.constants';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateCheckoutDto } from './dto/create-checkout.dto';
+import { PaymentProviderError } from './providers/payment-provider.errors';
 import {
   CustomerProfileField,
   PAYMENT_PROVIDER,
@@ -409,17 +410,28 @@ export class BillingService {
     return this.getSubscriptionState(userId);
   }
 
+  /**
+   * A renovação já está cancelada quando isto roda: toda falha precisa dizer
+   * isso, senão o cliente entende que nada aconteceu.
+   */
   private async requestRefund(userId: string, paymentId: string): Promise<void> {
     try {
       await this.refunds.request(userId, paymentId);
     } catch (error) {
-      if (error instanceof HttpException) throw error;
-      this.logger.error(
-        `Reembolso do pagamento ${paymentId} falhou: ${(error as Error).message}`,
-      );
-      throw new ServiceUnavailableException(
-        'A renovação foi cancelada, mas não conseguimos pedir o reembolso agora. ' +
-          `Tente de novo em alguns minutos ou escreva para ${CONTACT_EMAIL}.`,
+      this.logger.error(`Reembolso do pagamento ${paymentId} falhou: ${(error as Error).message}`);
+      const canceled = 'A renovação foi cancelada';
+      if (error instanceof ConflictException) {
+        throw new ConflictException(`${canceled}. ${REFUND_UNAVAILABLE_MESSAGE}`);
+      }
+      // Sem resposta, o estorno pode ter sido criado: repetir não ajuda.
+      if (error instanceof PaymentProviderError && error.kind === 'unavailable') {
+        throw new ServiceUnavailableException(
+          `${canceled}, mas não conseguimos confirmar o pedido de reembolso. ` +
+            `Escreva para ${CONTACT_EMAIL} que vamos conferir.`,
+        );
+      }
+      throw new BadGatewayException(
+        `${canceled}, mas o pedido de reembolso não foi aceito. Escreva para ${CONTACT_EMAIL}.`,
       );
     }
   }

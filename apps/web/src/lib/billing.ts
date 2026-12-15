@@ -89,7 +89,7 @@ export function refundNoticeText(daysLeft: number): string {
   return (
     `Você está dentro do prazo de arrependimento de ${formatDays(BILLING_POLICY.refundWindowDays)} (${refundDaysLeftText(daysLeft)}). ` +
     `Cancelar não devolve o valor: para receber de volta o valor integral, peça o reembolso em ${CONTACT_EMAIL}. ` +
-    'Com o reembolso, o acesso termina na hora.'
+    'O acesso termina quando o estorno é concluído.'
   );
 }
 

@@ -120,10 +120,11 @@ export default function AssinaturaPage() {
     const keepAccess = 'Você continuará com acesso até o fim do período já pago.';
     const ok = await confirm({
       title: 'Cancelar assinatura',
-      // Dentro do prazo, mas sem direito pela tela: quem cancela precisa saber
-      // que o reembolso é um pedido à parte.
-      description:
-        refund && !refund.requested
+      // Com um estorno pendente, o acesso não vai até o fim do período. Dentro
+      // do prazo, mas sem direito pela tela, o reembolso é um pedido à parte.
+      description: refund?.requested
+        ? 'O reembolso já foi pedido, e o acesso termina quando o estorno for concluído. Deseja cancelar a renovação mesmo assim?'
+        : refund
           ? `${keepAccess} ${refundNoticeText(refund.daysLeft)} Deseja cancelar mesmo assim?`
           : `${keepAccess} Deseja realmente cancelar?`,
       confirmText: 'Cancelar assinatura',

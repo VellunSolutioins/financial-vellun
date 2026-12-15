@@ -17,7 +17,10 @@ Data: 15/12/2026. Duas entregas, cada uma num PR.
 
 - `payments.refund_requested_at`: uma única trava contra estorno em dobro, usada pelo `/ops` e pela tela do cliente. A migration preenche os pedidos já feitos a partir do `ops_audit_log`.
 - `POST /billing/cancel` aceita `{ "refund": true }`: confere o direito antes de qualquer efeito, cancela a renovação e pede o estorno total ao PSP. Se o estorno falhar, o cancelamento fica e o cliente pode tentar de novo.
-- O direito: primeira cobrança paga da assinatura em vigor, dentro do prazo, sem reembolso anterior na conta.
+- O direito pela tela: primeira cobrança paga **da conta**, dentro do prazo, sem reembolso anterior.
+  Regularizar um pagamento ou reassinar cria outra assinatura; esses pedidos vão por e-mail.
+- O pedido é reservado (`refund_requested_at`) numa transação curta, e o PSP é chamado fora dela.
+  Se falhar, a reserva sai e a falha fica na auditoria da assinatura.
 - O status local continua mudando só pelo webhook.
 
 ## PR B: período de teste

@@ -21,24 +21,39 @@ function payment(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function build(row: ReturnType<typeof payment> | null = payment(), refundsBefore = 0) {
+interface Setup {
+  /** Cobranças que contam contra o reembolso automático (anteriores ou já estornadas). */
+  blocking?: number;
+  /** Há cobrança mais nova decidindo o acesso. */
+  newer?: boolean;
+}
+
+function build(
+  row: ReturnType<typeof payment> | null = payment(),
+  { blocking = 0, newer = false }: Setup = {},
+) {
   const tx = {
     $queryRaw: jest.fn().mockResolvedValue([]),
     payment: {
       findUnique: jest.fn().mockResolvedValue(row),
       update: jest.fn().mockResolvedValue({}),
-      count: jest.fn().mockResolvedValue(refundsBefore),
+      count: jest.fn().mockResolvedValue(blocking),
     },
   };
   const prisma = {
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
     payment: {
-      findFirst: jest.fn().mockResolvedValue(row),
-      count: jest.fn().mockResolvedValue(refundsBefore),
+      // Pendente (filtra por `refundRequestedAt`) ou a primeira cobrança paga.
+      findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
+        where.refundRequestedAt && !row?.refundRequestedAt ? null : row,
+      ),
+      update: jest.fn().mockResolvedValue({}),
+      count: jest.fn().mockResolvedValue(blocking),
     },
   };
   const audit = { record: jest.fn().mockResolvedValue({}) };
   const mail = { sendRefundRequested: jest.fn().mockResolvedValue(undefined) };
+  const payments = { hasNewerDecisiveCharge: jest.fn().mockResolvedValue(newer) };
   const provider = {
     name: 'asaas',
     refundPayment: jest.fn().mockResolvedValue({ id: 'ref-1', status: 'REFUND_REQUESTED' }),
@@ -47,9 +62,10 @@ function build(row: ReturnType<typeof payment> | null = payment(), refundsBefore
     prisma as any,
     audit as any,
     mail as any,
+    payments as any,
     provider as any,
   );
-  return { service, tx, prisma, audit, mail, provider };
+  return { service, tx, prisma, audit, mail, payments, provider };
 }
 
 describe('CustomerRefundService.stateFor', () => {
@@ -86,8 +102,9 @@ describe('CustomerRefundService.stateFor', () => {
     });
   });
 
-  it('já teve um reembolso na conta: dentro do prazo, mas só por e-mail', async () => {
-    const { service, prisma } = build(payment(), 1);
+  it('conta com cobrança anterior ou reembolso (ex.: regularização): só por e-mail', async () => {
+    const row = payment();
+    const { service, prisma } = build(row, { blocking: 1 });
     expect(await service.stateFor('u1', 's1')).toMatchObject({
       automatic: false,
       requested: false,
@@ -96,6 +113,7 @@ describe('CustomerRefundService.stateFor', () => {
       where: {
         userId: 'u1',
         OR: [
+          { paidAt: { lt: row.paidAt } },
           { refundRequestedAt: { not: null } },
           { status: { in: ['refunded', 'partially_refunded'] } },
         ],
@@ -108,18 +126,25 @@ describe('CustomerRefundService.stateFor', () => {
     expect(await service.stateFor('u1', 's1')).toMatchObject({ automatic: false });
   });
 
-  it('já pedido segue visível mesmo passado o prazo, até o PSP concluir', async () => {
+  it('pedido pendente que encerra o acesso aparece mesmo passado o prazo', async () => {
     const { service } = build(payment({ paidAt: daysAgo(12), refundRequestedAt: daysAgo(6) }));
-    expect(await service.stateFor('u1', 's1')).toMatchObject({
-      requested: true,
-      automatic: false,
+    expect(await service.stateFor('u1', 's1')).toEqual({
+      paymentId: 'pay-1',
       daysLeft: 0,
+      automatic: false,
+      requested: true,
     });
+  });
+
+  it('estorno de cobrança antiga, com outra mais nova, não avisa que o acesso vai acabar', async () => {
+    const row = payment({ paidAt: daysAgo(90), refundRequestedAt: daysAgo(1) });
+    const { service } = build(row, { newer: true });
+    expect(await service.stateFor('u1', 's1')).toBeNull();
   });
 });
 
 describe('CustomerRefundService.request', () => {
-  it('pede o estorno total, grava o pedido, registra e avisa o cliente', async () => {
+  it('reserva o pedido, chama o PSP fora da transação, registra e avisa', async () => {
     const { service, provider, tx, audit, mail } = build();
 
     await service.request('u1', 'pay-1');
@@ -129,9 +154,11 @@ describe('CustomerRefundService.request', () => {
       where: { id: 'pay-1' },
       data: { refundRequestedAt: expect.any(Date) },
     });
+    expect(tx.payment.update.mock.invocationCallOrder[0]).toBeLessThan(
+      provider.refundPayment.mock.invocationCallOrder[0],
+    );
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'refund_requested', actor: 'user', subscriptionId: 's1' }),
-      tx,
     );
     expect(mail.sendRefundRequested).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -148,27 +175,39 @@ describe('CustomerRefundService.request', () => {
     ['já pedido', payment({ refundRequestedAt: new Date() }), 0],
     ['já estornado', payment({ status: 'refunded' }), 0],
     ['fora do prazo', payment({ paidAt: daysAgo(9) }), 0],
-    ['conta que já usou o reembolso', payment(), 1],
-  ])('pagamento %s: 409 sem chamar o PSP', async (_nome, row, before) => {
-    const { service, provider, tx } = build(row, before);
+    ['que não é a primeira cobrança da conta, ou conta já reembolsada', payment(), 1],
+  ])('pagamento %s: 409 sem chamar o PSP', async (_nome, row, blocking) => {
+    const { service, provider, tx } = build(row, { blocking });
     await expect(service.request('u1', 'pay-1')).rejects.toBeInstanceOf(ConflictException);
     expect(provider.refundPayment).not.toHaveBeenCalled();
     expect(tx.payment.update).not.toHaveBeenCalled();
   });
 
-  it('PSP recusa: nada é gravado e o erro sobe', async () => {
-    const { service, provider, tx, mail } = build();
+  it('PSP recusa: a reserva sai, a falha é registrada e o erro sobe', async () => {
+    const { service, provider, prisma, audit, mail } = build();
     provider.refundPayment.mockRejectedValue(new Error('recusado'));
+
     await expect(service.request('u1', 'pay-1')).rejects.toThrow('recusado');
-    expect(tx.payment.update).not.toHaveBeenCalled();
+
+    expect(prisma.payment.update).toHaveBeenCalledWith({
+      where: { id: 'pay-1' },
+      data: { refundRequestedAt: null },
+    });
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'refund_failed' }));
     expect(mail.sendRefundRequested).not.toHaveBeenCalled();
   });
 
-  it('e-mail que não sai não desfaz o pedido', async () => {
-    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    const { service, mail, tx } = build();
-    mail.sendRefundRequested.mockRejectedValue(new Error('smtp'));
-    await expect(service.request('u1', 'pay-1')).resolves.toBeUndefined();
-    expect(tx.payment.update).toHaveBeenCalled();
-  });
+  it.each(['mail', 'audit'] as const)(
+    'falha em %s depois do PSP não vira erro nem desfaz o pedido',
+    async (what) => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const ctx = build();
+      (what === 'mail' ? ctx.mail.sendRefundRequested : ctx.audit.record).mockRejectedValue(
+        new Error('fora'),
+      );
+      await expect(ctx.service.request('u1', 'pay-1')).resolves.toBeUndefined();
+      expect(ctx.prisma.payment.update).not.toHaveBeenCalled();
+    },
+  );
 });

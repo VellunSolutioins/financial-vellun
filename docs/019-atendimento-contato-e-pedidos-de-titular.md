@@ -84,10 +84,10 @@ Ajuste o nome e o que for específico. Todas assinam como "Equipe Zeloo".
 ### Reembolso (dentro de 7 dias do pagamento)
 
 Dentro do prazo, o cliente pode pedir sozinho em Minha Conta, Assinatura, ao
-cancelar (uma vez por conta); ele recebe o e-mail automático e não precisa de
-resposta. Chegam por e-mail os pedidos de quem já usou o reembolso pela tela, de
-quem não consegue entrar ou de quem prefere escrever: responda e estorne como
-abaixo.
+cancelar (só na primeira cobrança paga da conta); ele recebe o e-mail automático
+e não precisa de resposta. Chegam por e-mail os pedidos de quem reassinou ou
+regularizou um pagamento, de quem já teve um reembolso, de quem não consegue
+entrar ou de quem prefere escrever: responda e estorne como abaixo.
 
 > Olá, {nome}.
 >

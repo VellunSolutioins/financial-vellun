@@ -45,7 +45,7 @@ Cada um precisa de um responsável humano ou de código antes de crescer a base 
 1. **Exclusão de conta.** Em Minha Conta, "Privacidade e dados" (com exportação dos dados), e por script para quem não
    consegue entrar ([011](011-retencao-e-backups.md#exclusão-de-conta-lgpd), [019](019-atendimento-contato-e-pedidos-de-titular.md)).
    Falta, no sandbox do Asaas, conferir que `DELETE /customers/{id}` funciona **e** se um estorno ainda é aceito depois dele.
-2. **Reembolso de 7 dias.** O cliente pede na própria tela ao cancelar (uma vez por conta) ou por e-mail; pelo `/ops`, em Reembolsos (só `ops_admin`): estorno total, com justificativa, auditoria e e-mail ao cliente.
+2. **Reembolso de 7 dias.** O cliente pede na própria tela ao cancelar (só na primeira cobrança paga da conta) ou por e-mail; pelo `/ops`, em Reembolsos (só `ops_admin`): estorno total, com justificativa, auditoria e e-mail ao cliente.
    Teste ponta a ponta do estorno pelo `/ops` feito em 15/12/2026 (assinatura, cancelamento, estorno no cartão).
    Falta conferir que o webhook de produção do Asaas inclui `PAYMENT_REFUNDED` e `PAYMENT_REFUND_IN_PROGRESS`, e repetir o teste pela tela do cliente depois do deploy.
    Aplicar a migration `payment_refund_requested_at` em produção.

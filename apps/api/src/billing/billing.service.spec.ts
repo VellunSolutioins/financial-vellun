@@ -1,11 +1,14 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 
 import { BillingService } from './billing.service';
+import { PaymentProviderError } from './providers/payment-provider.errors';
 
 function setup(env: Record<string, string | undefined> = {}) {
   const provider = {
@@ -630,13 +633,34 @@ describe('BillingService.cancel com pedido de reembolso', () => {
     expect(refunds.request).not.toHaveBeenCalled();
   });
 
-  it('estorno falhou: a renovação fica cancelada e a mensagem diz isso', async () => {
+  it.each([
+    [
+      'PSP sem resposta',
+      new PaymentProviderError('unavailable', 'timeout'),
+      ServiceUnavailableException,
+      'A renovação foi cancelada, mas não conseguimos confirmar o pedido de reembolso.',
+    ],
+    [
+      'PSP recusou',
+      new PaymentProviderError('validation', 'recusado'),
+      BadGatewayException,
+      'A renovação foi cancelada, mas o pedido de reembolso não foi aceito.',
+    ],
+    [
+      'o direito sumiu entre a tela e o clique',
+      new ConflictException('x'),
+      ConflictException,
+      'A renovação foi cancelada. O reembolso automático não está disponível',
+    ],
+  ])('%s: a renovação fica cancelada e a mensagem diz isso', async (_nome, erro, tipo, texto) => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const { service, refunds, subscriptions } = withRefund(eligible);
-    refunds.request.mockRejectedValue(new Error('timeout'));
+    refunds.request.mockRejectedValue(erro);
 
-    await expect(service.cancel('u1', { refund: true })).rejects.toThrow(
-      'A renovação foi cancelada, mas não conseguimos pedir o reembolso agora.',
-    );
+    const result = service.cancel('u1', { refund: true });
+
+    await expect(result).rejects.toBeInstanceOf(tipo);
+    await expect(result).rejects.toThrow(texto);
     expect(subscriptions.scheduleCancellation).toHaveBeenCalled();
   });
 

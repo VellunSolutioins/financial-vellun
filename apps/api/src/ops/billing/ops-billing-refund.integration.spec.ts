@@ -220,6 +220,7 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
       prisma,
       new SubscriptionAuditService(prisma),
       mail as any,
+      new PaymentService(prisma),
       provider as any,
     );
 

@@ -6,23 +6,19 @@ import { CONTACT_EMAIL } from '../../mail/mail.constants';
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { REFUND_WINDOW_DAYS } from '../billing.constants';
+import { PaymentProviderError } from '../providers/payment-provider.errors';
 import { PAYMENT_PROVIDER, PaymentProvider } from '../providers/payment-provider.interface';
 import { refundBlockedReason } from '../refund-blocked';
 import { refundWindowOf } from '../refund-window';
+import { PaymentService } from './payment.service';
 import { SubscriptionAuditService } from './subscription-audit.service';
-
-/**
- * A chamada ao PSP acontece dentro da transação que segura o lock do pagamento
- * (como no estorno do `/ops`): o prazo passa do timeout do cliente HTTP (10 s).
- */
-const REFUND_TX_OPTIONS = { maxWait: 10_000, timeout: 30_000 } as const;
 
 export const REFUND_UNAVAILABLE_MESSAGE =
   'O reembolso automático não está disponível para esta assinatura. ' +
   `Peça por e-mail em ${CONTACT_EMAIL}.`;
 
 export interface CustomerRefund {
-  /** Primeira cobrança paga da assinatura: a que o prazo de arrependimento cobre. */
+  /** A cobrança do pedido: a pendente ou a que o prazo de arrependimento cobre. */
   paymentId: string;
   /** Dias que restam (0 = hoje é o último). */
   daysLeft: number;
@@ -35,9 +31,15 @@ export interface CustomerRefund {
 /**
  * Reembolso pedido pelo próprio cliente, dentro do prazo de arrependimento.
  *
- * **Uma vez por conta.** Quem já teve um reembolso (pedido ou concluído) pede o
- * próximo por e-mail, e um operador decide: sem isso, dava para assinar, usar,
- * pedir o dinheiro de volta e repetir sem ninguém ver.
+ * **Só a primeira cobrança paga da conta, uma vez.** Regularizar um pagamento
+ * recusado ou reassinar cria outra assinatura, e a primeira cobrança dela não é
+ * uma contratação nova para este fim: esses pedidos vão por e-mail, e um
+ * operador decide. Sem isso, uma renovação seria estornada sem ninguém ver.
+ *
+ * **O pedido é reservado antes de ir ao PSP.** Uma transação curta grava
+ * `refund_requested_at` sob o lock do pagamento (a mesma trava do `/ops`), e a
+ * chamada acontece fora dela: não prende conexão nem linha enquanto o PSP
+ * responde, e não disputa locks com o webhook. Se o PSP falhar, a reserva sai.
  *
  * **Não muda o status local**, como no `/ops`: quem muda é o webhook do PSP,
  * que também cancela a assinatura e encerra o acesso.
@@ -50,37 +52,73 @@ export class CustomerRefundService {
     private readonly prisma: PrismaService,
     private readonly audit: SubscriptionAuditService,
     private readonly mail: MailService,
+    private readonly payments: PaymentService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
   ) {}
 
   /**
-   * O reembolso a que a assinatura em vigor dá direito, ou `null` se não há:
-   * sem cobrança paga, ou fora do prazo (salvo já pedido, que segue visível até
-   * o PSP concluir).
+   * O que há de reembolso na assinatura em vigor: um pedido pendente que vai
+   * encerrar o acesso, um direito dentro do prazo, ou `null`.
    */
   async stateFor(userId: string, subscriptionId: string): Promise<CustomerRefund | null> {
-    const payment = await this.firstPaidPayment(subscriptionId);
-    if (!payment) return null;
+    const pending = await this.pendingRefundEndingAccess(subscriptionId);
+    if (pending) return pending;
 
+    const payment = await this.firstPaidPayment(subscriptionId);
+    // Já pedido sem encerrar o acesso: não há o que oferecer nem avisar.
+    if (!payment || payment.refundRequestedAt) return null;
     const window = refundWindowOf(payment.paidAt);
-    const requested = payment.refundRequestedAt !== null;
-    if (window.daysSincePaid === null) return null;
-    if (!window.withinRefundWindow && !requested) return null;
+    if (!window.withinRefundWindow || window.daysSincePaid === null) return null;
 
     return {
       paymentId: payment.id,
       daysLeft: Math.max(0, REFUND_WINDOW_DAYS - window.daysSincePaid),
-      requested,
+      requested: false,
       automatic:
-        !requested &&
         refundBlockedReason(payment, this.provider.name) === null &&
-        !(await this.alreadyRefunded(userId, this.prisma)),
+        (await this.isFirstChargeNeverRefunded(userId, payment.paidAt!, this.prisma)),
     };
   }
 
   /** Pede ao PSP o estorno total e avisa o cliente por e-mail. */
   async request(userId: string, paymentId: string): Promise<void> {
-    const mail = await this.prisma.$transaction(async (tx) => {
+    const payment = await this.reserve(userId, paymentId);
+
+    let providerStatus: string;
+    try {
+      const refund = await this.provider.refundPayment({
+        providerPaymentId: payment.providerPaymentId as string,
+      });
+      providerStatus = refund.status;
+    } catch (error) {
+      await this.release(payment, error);
+      throw error;
+    }
+
+    // Daqui em diante o estorno está pedido: nada abaixo pode virar erro.
+    await this.record(payment.subscriptionId!, 'refund_requested', {
+      paymentId: payment.id,
+      amount: payment.amount.toFixed(2),
+      providerRefundStatus: providerStatus,
+    });
+    if (!payment.user) return;
+    try {
+      await this.mail.sendRefundRequested({
+        to: payment.user.email,
+        name: payment.user.name,
+        amount: payment.amount.toFixed(2),
+        paidAt: payment.paidAt,
+        cancelsSubscription: true,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Estorno do pagamento ${paymentId} pedido, mas o aviso não saiu: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  private reserve(userId: string, paymentId: string) {
+    return this.prisma.$transaction(async (tx) => {
       await lockPayment(tx, paymentId);
 
       const payment = await tx.payment.findUnique({
@@ -93,53 +131,64 @@ export class CustomerRefundService {
         !payment ||
         payment.userId !== userId ||
         !payment.subscriptionId ||
+        !payment.paidAt ||
         refundBlockedReason(payment, this.provider.name) !== null ||
         !refundWindowOf(payment.paidAt).withinRefundWindow ||
-        (await this.alreadyRefunded(userId, tx))
+        !(await this.isFirstChargeNeverRefunded(userId, payment.paidAt, tx))
       ) {
         throw new ConflictException(REFUND_UNAVAILABLE_MESSAGE);
       }
 
-      const refund = await this.provider.refundPayment({
-        providerPaymentId: payment.providerPaymentId as string,
-      });
       await tx.payment.update({
         where: { id: payment.id },
         data: { refundRequestedAt: new Date() },
       });
-      await this.audit.record(
-        {
-          subscriptionId: payment.subscriptionId,
-          action: 'refund_requested',
-          actor: 'user',
-          metadata: {
-            paymentId: payment.id,
-            amount: payment.amount.toFixed(2),
-            providerRefundStatus: refund.status,
-          },
-        },
-        tx,
-      );
+      return payment;
+    });
+  }
 
-      return payment.user
-        ? {
-            to: payment.user.email,
-            name: payment.user.name,
-            amount: payment.amount.toFixed(2),
-            paidAt: payment.paidAt,
-          }
-        : null;
-    }, REFUND_TX_OPTIONS);
+  /** O PSP não aceitou (ou não respondeu): o pagamento volta a poder ser estornado. */
+  private async release(payment: { id: string; subscriptionId: string | null }, error: unknown) {
+    await this.prisma.payment.update({
+      where: { id: payment.id },
+      data: { refundRequestedAt: null },
+    });
+    await this.record(payment.subscriptionId!, 'refund_failed', {
+      paymentId: payment.id,
+      error: error instanceof PaymentProviderError ? error.kind : 'unexpected',
+    });
+  }
 
-    if (!mail) return;
-    // Depois do commit e sem relançar: o estorno já foi pedido.
+  /** Auditoria fora da transação: se falhar, não pode desfazer o que já aconteceu no PSP. */
+  private async record(subscriptionId: string, action: string, metadata: Prisma.InputJsonValue) {
     try {
-      await this.mail.sendRefundRequested({ ...mail, cancelsSubscription: true });
+      await this.audit.record({ subscriptionId, action, actor: 'user', metadata });
     } catch (error) {
-      this.logger.warn(
-        `Estorno do pagamento ${paymentId} pedido, mas o aviso não saiu: ${(error as Error).message}`,
+      this.logger.error(
+        `Auditoria ${action} da assinatura ${subscriptionId} não gravada: ${(error as Error).message}`,
       );
     }
+  }
+
+  /**
+   * Pedido (do cliente ou do `/ops`) ainda não concluído cuja conclusão cancela a
+   * assinatura. O estorno de uma cobrança antiga, com outra mais nova decidindo o
+   * acesso, não conta: a assinatura segue.
+   */
+  private async pendingRefundEndingAccess(subscriptionId: string): Promise<CustomerRefund | null> {
+    const pending = await this.prisma.payment.findFirst({
+      where: { subscriptionId, status: PaymentStatus.paid, refundRequestedAt: { not: null } },
+      orderBy: { paidAt: 'desc' },
+    });
+    if (!pending?.providerPaymentId) return null;
+    const superseded = await this.payments.hasNewerDecisiveCharge(
+      subscriptionId,
+      pending.providerPaymentId,
+      pending.dueAt,
+    );
+    return superseded
+      ? null
+      : { paymentId: pending.id, daysLeft: 0, automatic: false, requested: true };
   }
 
   private firstPaidPayment(subscriptionId: string) {
@@ -149,15 +198,16 @@ export class CustomerRefundService {
     });
   }
 
-  /** A conta já teve um reembolso pedido ou concluído (em qualquer assinatura)? */
-  private async alreadyRefunded(userId: string, db: Db): Promise<boolean> {
+  /** Nenhuma cobrança paga antes desta, e nenhum reembolso (pedido ou concluído) na conta. */
+  private async isFirstChargeNeverRefunded(userId: string, paidAt: Date, db: Db) {
     const where: Prisma.PaymentWhereInput = {
       userId,
       OR: [
+        { paidAt: { lt: paidAt } },
         { refundRequestedAt: { not: null } },
         { status: { in: [PaymentStatus.refunded, PaymentStatus.partially_refunded] } },
       ],
     };
-    return (await db.payment.count({ where })) > 0;
+    return (await db.payment.count({ where })) === 0;
   }
 }

@@ -104,9 +104,7 @@ export class OpsBillingPaymentsService {
       this.prisma.payment.count({ where }),
     ]);
 
-    const items = await Promise.all(
-      rows.map((row) => this.toItem(row, operator.canViewSensitive)),
-    );
+    const items = await Promise.all(rows.map((row) => this.toItem(row, operator.canViewSensitive)));
 
     // Só há o que revelar em pagamento que ainda tem dono.
     const owned = rows.find((row) => row.userId !== null);
