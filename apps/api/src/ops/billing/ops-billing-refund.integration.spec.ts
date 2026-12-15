@@ -246,30 +246,44 @@ integration('estorno pelo /ops: pedido duplicado (PostgreSQL)', () => {
       provider as any,
     );
 
-  const slowPsp = () =>
-    refundPayment.mockImplementation(
-      () =>
-        new Promise((resolve) =>
-          setTimeout(() => resolve({ id: 'ref', status: 'REFUND_REQUESTED' }), 400),
-        ),
-    );
+  // A ordem é forçada: o segundo só começa quando o primeiro já está no PSP.
+  it.each(['cliente', 'operador'] as const)(
+    'cliente e operador ao mesmo tempo (%s chega antes) chamam o Asaas uma vez só',
+    async (first) => {
+      const owner = await newCustomer();
+      const payment = await paidPayment(owner);
+      const pspCalled = new Promise<void>((called) => {
+        refundPayment.mockImplementation(() => {
+          called();
+          return new Promise((resolve) =>
+            setTimeout(() => resolve({ id: 'ref', status: 'REFUND_REQUESTED' }), 400),
+          );
+        });
+      });
+      const actions = {
+        cliente: () => customerService().request(owner, payment.id),
+        operador: () => service().refund(payment.id, 'cliente desistiu', operator() as any),
+      };
 
-  it('cliente e operador ao mesmo tempo chamam o Asaas uma vez só', async () => {
-    const owner = await newCustomer();
-    const payment = await paidPayment(owner);
-    slowPsp();
+      const leading = actions[first]();
+      await pspCalled;
+      const second = first === 'cliente' ? 'operador' : 'cliente';
+      const [won, lost] = await Promise.allSettled([leading, actions[second]()]);
 
-    const results = await Promise.allSettled([
-      customerService().request(owner, payment.id),
-      service().refund(payment.id, 'cliente desistiu', operator() as any),
-    ]);
-
-    expect(refundPayment).toHaveBeenCalledTimes(1);
-    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    const after = await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } });
-    expect(after.refundRequestedAt).not.toBeNull();
-    expect(after.status).toBe('paid');
-  });
+      expect(refundPayment).toHaveBeenCalledTimes(1);
+      expect(won.status).toBe('fulfilled');
+      // O operador que chega depois recebe 409; o cliente não vê erro, porque o
+      // reembolso que ele quer já está pedido.
+      if (second === 'operador') {
+        expect((lost as PromiseRejectedResult).reason).toBeInstanceOf(ConflictException);
+      } else {
+        expect(lost.status).toBe('fulfilled');
+      }
+      const after = await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } });
+      expect(after.refundRequestedAt).not.toBeNull();
+      expect(after.status).toBe('paid');
+    },
+  );
 
   it('depois do reembolso do cliente, a conta só pede o próximo por e-mail', async () => {
     const owner = await newCustomer();
