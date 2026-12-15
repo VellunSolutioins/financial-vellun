@@ -43,7 +43,7 @@ function build(
   const prisma = {
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
     payment: {
-      // Pendente (filtra por `refundRequestedAt`) ou a primeira cobrança paga.
+      // Pendente (filtra por `refundRequestedAt`) ou a primeira cobrança que foi paga.
       findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
         where.refundRequestedAt && !row?.refundRequestedAt ? null : row,
       ),
@@ -97,7 +97,7 @@ describe('CustomerRefundService.stateFor', () => {
     const { service, prisma } = build();
     await service.stateFor('u1', 's1');
     expect(prisma.payment.findFirst).toHaveBeenCalledWith({
-      where: { subscriptionId: 's1', status: 'paid', paidAt: { not: null } },
+      where: { subscriptionId: 's1', paidAt: { not: null } },
       orderBy: { paidAt: 'asc' },
     });
   });
@@ -120,6 +120,14 @@ describe('CustomerRefundService.stateFor', () => {
       },
     });
   });
+
+  it.each(['chargeback', 'refunded', 'partially_refunded'])(
+    'primeira cobrança %s: uma renovação não ocupa o lugar dela',
+    async (status) => {
+      const { service } = build(payment({ status }));
+      expect(await service.stateFor('u1', 's1')).toBeNull();
+    },
+  );
 
   it('cobrança de outro PSP não se estorna pela tela', async () => {
     const { service } = build(payment({ provider: 'outro' }));
@@ -172,7 +180,6 @@ describe('CustomerRefundService.request', () => {
   it.each([
     ['inexistente', null, 0],
     ['de outra conta', payment({ userId: 'u2' }), 0],
-    ['já pedido', payment({ refundRequestedAt: new Date() }), 0],
     ['já estornado', payment({ status: 'refunded' }), 0],
     ['fora do prazo', payment({ paidAt: daysAgo(9) }), 0],
     ['que não é a primeira cobrança da conta, ou conta já reembolsada', payment(), 1],
@@ -181,6 +188,26 @@ describe('CustomerRefundService.request', () => {
     await expect(service.request('u1', 'pay-1')).rejects.toBeInstanceOf(ConflictException);
     expect(provider.refundPayment).not.toHaveBeenCalled();
     expect(tx.payment.update).not.toHaveBeenCalled();
+  });
+
+  it('já pedido (outra aba ou /ops): não é erro e o PSP não é chamado de novo', async () => {
+    const { service, provider, tx } = build(payment({ refundRequestedAt: new Date() }));
+    await expect(service.request('u1', 'pay-1')).resolves.toBeUndefined();
+    expect(provider.refundPayment).not.toHaveBeenCalled();
+    expect(tx.payment.update).not.toHaveBeenCalled();
+  });
+
+  it('pedido feito em cobrança de outra conta não passa como sucesso', async () => {
+    const { service } = build(payment({ userId: 'u2', refundRequestedAt: new Date() }));
+    await expect(service.request('u1', 'pay-1')).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('falha ao soltar a reserva não esconde o erro do PSP', async () => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, provider, prisma } = build();
+    provider.refundPayment.mockRejectedValue(new Error('recusado'));
+    prisma.payment.update.mockRejectedValue(new Error('banco'));
+    await expect(service.request('u1', 'pay-1')).rejects.toThrow('recusado');
   });
 
   it('PSP recusa: a reserva sai, a falha é registrada e o erro sobe', async () => {

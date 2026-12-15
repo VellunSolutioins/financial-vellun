@@ -109,6 +109,9 @@ o cancelamento da assinatura mudam quando o Asaas conclui (o webhook
 tela mostrar "O estorno já foi pedido", não repita: aguarde. Se o Asaas não
 responder, confira no painel do Asaas se o estorno foi criado antes de tentar de
 novo. Estorno parcial não existe na tela; se for preciso, é no painel do Asaas.
+Se a tela disser "já foi pedido" (ou o cliente vir "Reembolso solicitado") e o
+painel do Asaas não mostrar estorno nenhum, faça o estorno pelo painel do Asaas:
+o webhook atualiza o resto.
 
 Fora dos 7 dias:
 

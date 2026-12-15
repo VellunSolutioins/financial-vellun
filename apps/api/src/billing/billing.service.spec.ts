@@ -619,10 +619,22 @@ describe('BillingService.cancel com pedido de reembolso', () => {
     expect(refunds.request).not.toHaveBeenCalled();
   });
 
+  it('já pedido (outra aba ou /ops): cancela a renovação e não pede de novo', async () => {
+    const { service, refunds, subscriptions } = withRefund({
+      ...eligible,
+      automatic: false,
+      requested: true,
+    });
+
+    await service.cancel('u1', { refund: true });
+
+    expect(subscriptions.scheduleCancellation).toHaveBeenCalled();
+    expect(refunds.request).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['sem direito', null],
     ['limite da conta já usado', { ...eligible, automatic: false }],
-    ['já pedido', { ...eligible, automatic: false, requested: true }],
   ])('%s: 409 e nada é cancelado', async (_nome, refund) => {
     const { service, provider, refunds, subscriptions } = withRefund(refund);
 
@@ -645,6 +657,12 @@ describe('BillingService.cancel com pedido de reembolso', () => {
       new PaymentProviderError('validation', 'recusado'),
       BadGatewayException,
       'A renovação foi cancelada, mas o pedido de reembolso não foi aceito.',
+    ],
+    [
+      'falha nossa antes do PSP',
+      new Error('banco'),
+      ServiceUnavailableException,
+      'A renovação foi cancelada, mas não conseguimos pedir o reembolso agora.',
     ],
     [
       'o direito sumiu entre a tela e o clique',

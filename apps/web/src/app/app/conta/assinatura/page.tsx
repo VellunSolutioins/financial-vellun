@@ -96,10 +96,13 @@ export default function AssinaturaPage() {
       const updated = await cancelSubscription({ refund });
       setState(updated);
       void refreshSubscriptionAccess();
+      // O estado devolvido manda: o estorno pode ter sido pedido em outro lugar.
       toast.success(
-        refund
-          ? 'Reembolso solicitado. Enviamos os detalhes para o seu e-mail.'
-          : 'Cancelamento agendado para o fim do período.',
+        !updated.refundWindow?.requested
+          ? 'Cancelamento agendado para o fim do período.'
+          : refund
+            ? 'Reembolso solicitado. O valor volta no mesmo cartão.'
+            : 'Renovação cancelada. Com o reembolso em andamento, o acesso termina quando ele for concluído.',
       );
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível cancelar.');

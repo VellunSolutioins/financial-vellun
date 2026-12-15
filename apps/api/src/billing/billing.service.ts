@@ -372,8 +372,11 @@ export class BillingService {
     let refundPaymentId: string | null = null;
     if (refund) {
       const state = await this.refunds.stateFor(userId, current.id);
-      if (!state?.automatic) throw new ConflictException(REFUND_UNAVAILABLE_MESSAGE);
-      refundPaymentId = state.paymentId;
+      // Já pedido (tela desatualizada, outra aba, `/ops`): só falta cancelar a renovação.
+      if (!state?.requested) {
+        if (!state?.automatic) throw new ConflictException(REFUND_UNAVAILABLE_MESSAGE);
+        refundPaymentId = state.paymentId;
+      }
     }
 
     if (!current.cancelAtPeriodEnd) {
@@ -428,6 +431,13 @@ export class BillingService {
         throw new ServiceUnavailableException(
           `${canceled}, mas não conseguimos confirmar o pedido de reembolso. ` +
             `Escreva para ${CONTACT_EMAIL} que vamos conferir.`,
+        );
+      }
+      // Falha nossa (banco, por exemplo), antes de o PSP ser chamado.
+      if (!(error instanceof PaymentProviderError)) {
+        throw new ServiceUnavailableException(
+          `${canceled}, mas não conseguimos pedir o reembolso agora. ` +
+            `Tente de novo em alguns minutos ou escreva para ${CONTACT_EMAIL}.`,
         );
       }
       throw new BadGatewayException(

@@ -13,6 +13,9 @@ import { refundWindowOf } from '../refund-window';
 import { PaymentService } from './payment.service';
 import { SubscriptionAuditService } from './subscription-audit.service';
 
+/** O `/ops` segura o lock do pagamento enquanto o PSP responde (até 10 s): esperar por ele. */
+const RESERVE_TX_OPTIONS = { maxWait: 10_000, timeout: 30_000 } as const;
+
 export const REFUND_UNAVAILABLE_MESSAGE =
   'O reembolso automático não está disponível para esta assinatura. ' +
   `Peça por e-mail em ${CONTACT_EMAIL}.`;
@@ -65,8 +68,9 @@ export class CustomerRefundService {
     if (pending) return pending;
 
     const payment = await this.firstPaidPayment(subscriptionId);
-    // Já pedido sem encerrar o acesso: não há o que oferecer nem avisar.
-    if (!payment || payment.refundRequestedAt) return null;
+    // Estornada, em contestação ou já pedida sem encerrar o acesso: não há o que
+    // oferecer, e uma cobrança posterior não ocupa o lugar dela.
+    if (!payment || payment.status !== PaymentStatus.paid || payment.refundRequestedAt) return null;
     const window = refundWindowOf(payment.paidAt);
     if (!window.withinRefundWindow || window.daysSincePaid === null) return null;
 
@@ -83,6 +87,8 @@ export class CustomerRefundService {
   /** Pede ao PSP o estorno total e avisa o cliente por e-mail. */
   async request(userId: string, paymentId: string): Promise<void> {
     const payment = await this.reserve(userId, paymentId);
+    // Já pedido (outra aba, ou o `/ops`): o que o cliente quer já está a caminho.
+    if (!payment) return;
 
     let providerStatus: string;
     try {
@@ -127,6 +133,7 @@ export class CustomerRefundService {
       });
       // Tudo é conferido de novo com o lock: entre a tela e o clique, o `/ops`
       // ou outra aba podem ter pedido o mesmo estorno.
+      if (payment?.userId === userId && payment.refundRequestedAt) return null;
       if (
         !payment ||
         payment.userId !== userId ||
@@ -144,15 +151,22 @@ export class CustomerRefundService {
         data: { refundRequestedAt: new Date() },
       });
       return payment;
-    });
+    }, RESERVE_TX_OPTIONS);
   }
 
   /** O PSP não aceitou (ou não respondeu): o pagamento volta a poder ser estornado. */
   private async release(payment: { id: string; subscriptionId: string | null }, error: unknown) {
-    await this.prisma.payment.update({
-      where: { id: payment.id },
-      data: { refundRequestedAt: null },
-    });
+    try {
+      await this.prisma.payment.update({
+        where: { id: payment.id },
+        data: { refundRequestedAt: null },
+      });
+    } catch (releaseError) {
+      this.logger.error(
+        `Pagamento ${payment.id} ficou marcado como estorno pedido, mas o PSP não aceitou: ` +
+          `${(releaseError as Error).message}. Conferir no painel do PSP.`,
+      );
+    }
     await this.record(payment.subscriptionId!, 'refund_failed', {
       paymentId: payment.id,
       error: error instanceof PaymentProviderError ? error.kind : 'unexpected',
@@ -193,7 +207,7 @@ export class CustomerRefundService {
 
   private firstPaidPayment(subscriptionId: string) {
     return this.prisma.payment.findFirst({
-      where: { subscriptionId, status: PaymentStatus.paid, paidAt: { not: null } },
+      where: { subscriptionId, paidAt: { not: null } },
       orderBy: { paidAt: 'asc' },
     });
   }
